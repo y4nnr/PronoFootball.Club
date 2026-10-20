@@ -109,19 +109,35 @@ export default async function handler(
       try {
         const soonStart = now;
         const soonEnd = new Date(now.getTime() + 60 * 60_000);
+        const today = now.toISOString().slice(0, 10); // YYYY-MM-DD UTC
+        const dayStart = new Date(`${today}T00:00:00.000Z`);
+        const dayEnd = new Date(`${today}T23:59:59.999Z`);
+        // Trigger when either (a) a game starts in the next 60 min with no externalId
+        // (fresh pre-matchday sync), or (b) ANY game today is still UPCOMING or LIVE
+        // and has no externalId (retry for games the earlier sync failed to match —
+        // without this, a one-letter name mismatch locks them out of polling for the
+        // rest of the day because the per-game poll filter requires externalId != null).
         const missingExternalId = await prisma.game.count({
           where: {
-            status: { in: ['UPCOMING'] },
             competition: { sportType: 'FOOTBALL' },
-            date: { gte: soonStart, lte: soonEnd },
             externalId: null,
+            OR: [
+              { status: 'UPCOMING', date: { gte: soonStart, lte: soonEnd } },
+              { status: { in: ['UPCOMING', 'LIVE'] }, date: { gte: dayStart, lte: dayEnd } },
+            ],
           },
         });
         if (missingExternalId > 0) {
-          const today = now.toISOString().slice(0, 10); // YYYY-MM-DD UTC
           const lastSyncKey = 'fixtureBackfillDate';
           const row = await prisma.appSetting.findUnique({ where: { key: lastSyncKey } });
-          if (row?.value !== today) {
+          // Rate-limit retries to once per hour. value is an ISO timestamp of the last
+          // attempt; a legacy YYYY-MM-DD value from the previous deploy still parses as
+          // a date (midnight UTC), which keeps the first run after deploy well past the
+          // 60-min cool-off and allows the retry to fire.
+          const lastAttempt = row?.value ? new Date(row.value) : null;
+          const stale = !lastAttempt || isNaN(lastAttempt.getTime()) ||
+            now.getTime() - lastAttempt.getTime() > 60 * 60_000;
+          if (stale) {
             console.log(`[FINAL_ONLY] Pre-matchday sync: ${missingExternalId} game(s) start in <1h without externalId. Fetching ${today}...`);
             const resp = await fetch(`https://v3.football.api-sports.io/fixtures?date=${today}`, {
               headers: { 'x-apisports-key': apiKey },
@@ -130,9 +146,7 @@ export default async function handler(
             const fixtures = Array.isArray(data?.response) ? data.response : [];
             const { normalizeTeamName } = await import('../../lib/live-score-mode');
 
-            // Load today's UPCOMING games with team info
-            const dayStart = new Date(`${today}T00:00:00.000Z`);
-            const dayEnd = new Date(`${today}T23:59:59.999Z`);
+            // Load today's UPCOMING/LIVE games with team info (dayStart/dayEnd from outer scope).
             const todayGames = await prisma.game.findMany({
               where: {
                 status: { in: ['UPCOMING', 'LIVE'] },
@@ -194,11 +208,14 @@ export default async function handler(
               });
               matched++;
             }
-            // Record that today's backfill has run (even on partial match) so we don't spam.
+            // Record this attempt's timestamp (even on partial match) so retries respect
+            // the 60-min cool-off above. If any games remain unmatched, the next tick
+            // after the cool-off will retry — otherwise the count query returns 0 and
+            // nothing is fetched (quota-safe).
             await prisma.appSetting.upsert({
               where: { key: lastSyncKey },
-              create: { key: lastSyncKey, value: today },
-              update: { value: today },
+              create: { key: lastSyncKey, value: now.toISOString() },
+              update: { value: now.toISOString() },
             });
             console.log(`[FINAL_ONLY] Pre-matchday sync: matched ${matched}/${todayGames.length} games.`);
           }
