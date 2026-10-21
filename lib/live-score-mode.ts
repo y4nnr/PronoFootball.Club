@@ -15,6 +15,23 @@ export function normalizeTeamName(s: string): string {
 }
 
 /**
+ * Tokenize a team name for word-level matching. Returns normalized ≥3-char tokens.
+ * Used as a weaker-than-substring fallback — "Bayern Munich" vs "Bayern München"
+ * share the token "bayern" so they match, while "Munich"→"munich" and "München"→"munchen"
+ * aren't substrings of each other. 2-char tokens like "FC"/"FK"/"AC" are dropped so
+ * common suffixes don't drive matches on their own; the opponent's token has to also hit.
+ */
+export function tokenizeTeamName(s: string): string[] {
+  return s
+    .toLowerCase()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/ø/g, 'o').replace(/å/g, 'a').replace(/æ/g, 'ae')
+    .replace(/ß/g, 'ss').replace(/ñ/g, 'n')
+    .split(/[^a-z0-9]+/)
+    .filter(t => t.length >= 3);
+}
+
+/**
  * Live-score polling mode.
  *
  *   LIVE        — poll every 20s (as fast as the cron fires). Updates scores, elapsed minute,

@@ -144,7 +144,7 @@ export default async function handler(
             });
             const data = await resp.json();
             const fixtures = Array.isArray(data?.response) ? data.response : [];
-            const { normalizeTeamName } = await import('../../lib/live-score-mode');
+            const { normalizeTeamName, tokenizeTeamName } = await import('../../lib/live-score-mode');
 
             // Load today's UPCOMING/LIVE games with team info (dayStart/dayEnd from outer scope).
             const todayGames = await prisma.game.findMany({
@@ -160,7 +160,10 @@ export default async function handler(
               },
             });
             // Fuzzy-match our games to API fixtures with THREE safety guards:
-            //  (1) prefer exact normalized match, fall back to substring only if no exact exists;
+            //  (1) three tiers: exact normalized > substring > shared ≥3-char token
+            //      (needed for the "Bayern Munich" vs "Bayern München" / "Slavia Prague" vs
+            //      "Slavia Praha" / "Sabah FK" vs "Sabah FA" cases where one letter differs
+            //      and neither substring works);
             //  (2) require BOTH home AND away teams to match (never trust a one-sided match);
             //  (3) ensure the assigned externalId is unique across today's games — if two of our
             //      games would end up pointing to the same API fixture, bail on both to avoid
@@ -168,8 +171,11 @@ export default async function handler(
             const scoreMatch = (dbName: string, apiName: string): number => {
               const d = normalizeTeamName(dbName);
               const a = normalizeTeamName(apiName);
-              if (d === a) return 3;              // exact normalized
-              if (d && a && (d.includes(a) || a.includes(d))) return 1; // substring
+              if (!d || !a) return 0;
+              if (d === a) return 3;                                // exact normalized
+              if (d.includes(a) || a.includes(d)) return 2;         // substring
+              const dTok = new Set(tokenizeTeamName(dbName));
+              for (const t of tokenizeTeamName(apiName)) if (dTok.has(t)) return 1; // shared token
               return 0;
             };
             const proposals: Array<{ gameId: string; fixtureId: string; score: number; label: string }> = [];
