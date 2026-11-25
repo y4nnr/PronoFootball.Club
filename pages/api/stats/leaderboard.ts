@@ -26,139 +26,144 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       ? sportType as 'FOOTBALL' | 'RUGBY'
       : undefined;
 
-    // Get all competitions to identify real ones and their winners
-    const competitions = await prisma.competition.findMany({
-      where: filterSportType ? { sportType: filterSportType } : undefined,
-      include: {
-        // id + name only: this is sent to every player (never the hash, email or photo)
-        winner: { select: { id: true, name: true } }
-      }
-    });
-
-    // Get all non-admin users with their stats and bets
-    const users = await prisma.user.findMany({
-      where: {
-        role: {
-          not: 'admin'
+    // Load everything the stats need in a few flat queries (instead of every user's full bet
+    // history with nested games/competitions plus ~2 queries per user and 3 per competition).
+    const sportWhere = filterSportType ? { competition: { sportType: filterSportType } } : {};
+    const [competitions, users, bets, competitionUsers, countableGames, gameCounts] = await Promise.all([
+      prisma.competition.findMany({
+        where: filterSportType ? { sportType: filterSportType } : undefined,
+        include: {
+          // id + name only: this is sent to every player (never the hash, email or photo)
+          winner: { select: { id: true, name: true } }
         }
-      },
-      include: {
-        stats: true,
-        bets: {
-          include: {
-            game: {
-              include: {
-                competition: true
-              }
+      }),
+      prisma.user.findMany({
+        where: { role: { not: 'admin' } },
+        select: { id: true, name: true, createdAt: true },
+        orderBy: { createdAt: 'asc' }
+      }),
+      // Bets on finished/live games, sport-filtered, with just the fields the stats use
+      prisma.bet.findMany({
+        where: { game: { status: { in: ['FINISHED', 'LIVE'] }, ...sportWhere } },
+        select: {
+          userId: true,
+          gameId: true,
+          points: true,
+          score1: true,
+          score2: true,
+          game: {
+            select: {
+              date: true,
+              status: true,
+              homeScore: true,
+              awayScore: true,
+              competitionId: true,
+              competition: { select: { startDate: true } }
             }
           }
         }
-      },
-      orderBy: {
-        createdAt: 'asc'
+      }),
+      prisma.competitionUser.findMany({
+        where: sportWhere,
+        select: { userId: true, competitionId: true, competition: { select: { startDate: true } } }
+      }),
+      // Games a member is expected to bet on: finished or live, real teams (no xxxx placeholders)
+      prisma.game.findMany({
+        where: {
+          status: { in: ['FINISHED', 'LIVE'] },
+          ...sportWhere,
+          AND: [
+            { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
+            { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } }
+          ]
+        },
+        select: { id: true, competitionId: true }
+      }),
+      prisma.game.groupBy({ by: ['competitionId'], _count: { _all: true } })
+    ]);
+
+    const countableGamesByComp = new Map<string, Set<string>>();
+    for (const g of countableGames) {
+      if (!countableGamesByComp.has(g.competitionId)) countableGamesByComp.set(g.competitionId, new Set());
+      countableGamesByComp.get(g.competitionId)!.add(g.id);
+    }
+    const betsByUser = new Map<string, typeof bets>();
+    for (const b of bets) {
+      if (!betsByUser.has(b.userId)) betsByUser.set(b.userId, []);
+      betsByUser.get(b.userId)!.push(b);
+    }
+    const membershipsByUser = new Map<string, typeof competitionUsers>();
+    for (const cu of competitionUsers) {
+      if (!membershipsByUser.has(cu.userId)) membershipsByUser.set(cu.userId, []);
+      membershipsByUser.get(cu.userId)!.push(cu);
+    }
+
+    // Per-user stats, recomputed from bets (sport-filtered)
+    const usersWithCalculatedStats = users.map(user => {
+      const filteredFinishedBets = betsByUser.get(user.id) ?? [];
+      const totalBets = filteredFinishedBets.length;
+      const totalPoints = filteredFinishedBets.reduce((sum, bet) => sum + bet.points, 0);
+      const correctPredictions = filteredFinishedBets.filter(bet => bet.points > 0).length;
+      const accuracy = totalBets > 0 ? (correctPredictions / totalBets) * 100 : 0;
+
+      // Bet-level detail is only reliable from CL 25/26 onwards (older bets are reconstructed)
+      const recentBets = filteredFinishedBets.filter(bet =>
+        new Date(bet.game.competition.startDate) >= RECENT_CUTOFF
+      );
+      // Exact / 1-N-2 / right results and streaks are judged on scores, not points (rugby, final bonus)
+      const { exactScores, correctOutcomes, goodResults } = countOutcomes(recentBets);
+      const streaks = calculateStreaks(recentBets);
+      const totalPredictionsRecent = recentBets.length;
+      const totalPointsRecent = recentBets.reduce((s, b) => s + b.points, 0);
+
+      // Forgotten bets — expected games without a bet, competitions since CL 25/26 only.
+      // totalFinishedGames — expected games in all the user's competitions (Moyenne par Match).
+      const userGameIds = new Set(filteredFinishedBets.map(b => b.gameId));
+      let forgottenBets = 0;
+      let totalFinishedGames = 0;
+      for (const membership of membershipsByUser.get(user.id) ?? []) {
+        const competitionGames = countableGamesByComp.get(membership.competitionId) ?? new Set<string>();
+        totalFinishedGames += competitionGames.size;
+        if (new Date(membership.competition.startDate) < RECENT_CUTOFF) continue;
+        let betCount = 0;
+        competitionGames.forEach(id => { if (userGameIds.has(id)) betCount++; });
+        forgottenBets += competitionGames.size - betCount;
       }
+
+      // Actual competition wins (not games with points) - only completed competitions
+      const competitionWins = competitions.filter(comp => comp.winner?.id === user.id && comp.status === 'COMPLETED').length;
+
+      const stats = {
+        totalPredictions: totalBets,
+        totalPoints,
+        totalPredictionsRecent,
+        totalPointsRecent,
+        totalFinishedGames,
+        exactScores,
+        correctOutcomes,
+        goodResults,
+        noShows: 0,
+        forgottenBets,
+        accuracy: Math.round(accuracy * 100) / 100,
+        wins: competitionWins,
+        ...streaks
+      };
+
+      // Generate avatar initials
+      const nameParts = user.name.split(' ');
+      const avatar = nameParts.length > 1
+        ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase()
+        : user.name.substring(0, 2).toUpperCase();
+
+      // No email here: this payload goes to every logged-in player.
+      return {
+        id: user.id,
+        name: user.name,
+        avatar,
+        stats,
+        createdAt: user.createdAt
+      };
     });
-
-    // Helper function to filter bets by sport type
-    const filterBetsBySport = (bets: any[]) => {
-      if (!filterSportType) return bets;
-      return bets.filter((bet: any) => bet.game.competition.sportType === filterSportType);
-    };
-
-    // Per-user stats, recomputed from bets (sport-filtered); a UserStats row only contributes extra fields
-    const usersWithCalculatedStats = await Promise.all(
-      users.map(async (user: any) => {
-        // Only count bets from finished games for accurate averages, filtered by sport
-        const filteredFinishedBets = filterBetsBySport(user.bets.filter((bet: any) =>
-          bet.game.status === 'FINISHED' || bet.game.status === 'LIVE'
-        ));
-        const totalBets = filteredFinishedBets.length;
-        const totalPoints = filteredFinishedBets.reduce((sum: number, bet: any) => sum + bet.points, 0);
-        const correctPredictions = filteredFinishedBets.filter((bet: any) => bet.points > 0).length;
-        const accuracy = totalBets > 0 ? (correctPredictions / totalBets) * 100 : 0;
-
-        // Bet-level detail is only reliable from CL 25/26 onwards (older bets are reconstructed)
-        const recentBets = filteredFinishedBets.filter((bet: any) =>
-          new Date(bet.game.competition.startDate) >= RECENT_CUTOFF
-        );
-        // Exact / 1-N-2 / right results and streaks are judged on scores, not points (rugby, final bonus)
-        const { exactScores, correctOutcomes, goodResults } = countOutcomes(recentBets);
-        const streaks = calculateStreaks(recentBets);
-        const totalPredictionsRecent = recentBets.length;
-        const totalPointsRecent = recentBets.reduce((s: number, b: any) => s + b.points, 0);
-
-        // Forgotten bets — games user should have bet on but didn't, competitions since CL 25/26 only.
-        // Exclude placeholder-team games (xxxx, xxx2, xxxx2) so they don't inflate no-shows
-        const userCompetitions = await prisma.competitionUser.findMany({
-          where: {
-            userId: user.id,
-            ...(filterSportType ? { competition: { sportType: filterSportType } } : {})
-          },
-          include: {
-            competition: {
-              include: {
-                games: {
-                  where: {
-                    status: { in: ['FINISHED', 'LIVE'] },
-                    AND: [
-                      { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
-                      { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } }
-                    ]
-                  }
-                }
-              }
-            }
-          }
-        });
-
-        let forgottenBets = 0;
-        for (const userComp of userCompetitions) {
-          if (new Date(userComp.competition.startDate) < RECENT_CUTOFF) continue;
-          const competitionGames = userComp.competition.games;
-          const userBetsInCompetition = user.bets.filter((bet: any) =>
-            competitionGames.some((game: any) => game.id === bet.gameId)
-          );
-          forgottenBets += competitionGames.length - userBetsInCompetition.length;
-        }
-        // All-time finished games for Moyenne par Match
-        const totalFinishedGames = userCompetitions.reduce((sum: number, uc: any) => sum + uc.competition.games.length, 0);
-
-        // Actual competition wins (not games with points) - only completed competitions
-        const competitionWins = competitions.filter((comp: any) => comp.winner?.id === user.id && comp.status === 'COMPLETED').length;
-
-        const stats = {
-          ...(user.stats ?? {}),
-          totalPredictions: totalBets,
-          totalPoints,
-          totalPredictionsRecent,
-          totalPointsRecent,
-          totalFinishedGames,
-          exactScores,
-          correctOutcomes,
-          goodResults,
-          noShows: user.stats?.forgottenBets || 0,
-          forgottenBets,
-          accuracy: Math.round(accuracy * 100) / 100,
-          wins: competitionWins,
-          ...streaks
-        };
-
-        // Generate avatar initials
-        const nameParts = user.name.split(' ');
-        const avatar = nameParts.length > 1 
-          ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase()
-          : user.name.substring(0, 2).toUpperCase();
-
-        // No email here: this payload goes to every logged-in player.
-        return {
-          id: user.id,
-          name: user.name,
-          avatar,
-          stats,
-          createdAt: user.createdAt
-        };
-      })
-    );
 
     // Include users with at least one bet OR at least one no-show (joined competition but never bet),
     // so No-Show (Shooters) matches Classement en cours. Return full pool (no slice) so the stats page
@@ -197,55 +202,38 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Get total user count (excluding admins)
     const totalUsers = usersWithCalculatedStats.length;
 
-    // Add competitions data for Palmarès section with winner's points
-    const competitionsData = await Promise.all(
-      competitions.map(async (comp: any) => {
-        let winnerPoints = 0;
-        
-        if (comp.winner) {
-          // Get winner's bets for this specific competition
-          const winnerBets = await prisma.bet.findMany({
-            where: {
-              userId: comp.winner.id,
-              game: {
-                competitionId: comp.id
-              }
-            }
-          });
-          
-          winnerPoints = winnerBets.reduce((sum: number, bet: any) => sum + bet.points, 0);
-        }
-        
-        // Get the actual number of participants for this competition
-        const participantCount = await prisma.competitionUser.count({
-          where: {
-            competitionId: comp.id
-          }
-        });
-        
-        // Get the total number of games for this competition
-        const gameCount = await prisma.game.count({
-          where: {
-            competitionId: comp.id
-          }
-        });
-        
-        return {
-          id: comp.id,
-          name: comp.name,
-          startDate: comp.startDate,
-          endDate: comp.endDate,
-          status: comp.status,
-          winner: comp.winner,
-          winnerPoints,
-          participantCount,
-          gameCount,
-          logo: comp.logo,
-          sportType: comp.sportType,
-          entryFee: comp.entryFee
-        };
-      })
-    );
+    // Competition history: winner's points, participants and games per competition
+    const winners = competitions.filter(c => c.winner);
+    const [winnerBets, participantCounts] = await Promise.all([
+      winners.length > 0
+        ? prisma.bet.findMany({
+            where: { OR: winners.map(c => ({ userId: c.winner!.id, game: { competitionId: c.id } })) },
+            select: { userId: true, points: true, game: { select: { competitionId: true } } }
+          })
+        : Promise.resolve([]),
+      prisma.competitionUser.groupBy({ by: ['competitionId'], _count: { _all: true } })
+    ]);
+    const participantsByComp = new Map(participantCounts.map(p => [p.competitionId, p._count._all]));
+    const gamesByComp = new Map(gameCounts.map(g => [g.competitionId, g._count._all]));
+
+    const competitionsData = competitions.map(comp => ({
+      id: comp.id,
+      name: comp.name,
+      startDate: comp.startDate,
+      endDate: comp.endDate,
+      status: comp.status,
+      winner: comp.winner,
+      winnerPoints: comp.winner
+        ? winnerBets
+            .filter(b => b.userId === comp.winner!.id && b.game.competitionId === comp.id)
+            .reduce((sum, b) => sum + b.points, 0)
+        : 0,
+      participantCount: participantsByComp.get(comp.id) ?? 0,
+      gameCount: gamesByComp.get(comp.id) ?? 0,
+      logo: comp.logo,
+      sportType: comp.sportType,
+      entryFee: comp.entryFee
+    }));
 
     // Sort competitions by start date - most recent first (newest at top, oldest at bottom)
     const sortedCompetitions = competitionsData.sort((a, b) => {

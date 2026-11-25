@@ -141,33 +141,18 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
   }, []);
 
   useEffect(() => {
-    fetchLeaderboardData();
     fetchUserProfilePictures();
   }, []);
 
-  // Fetch leaderboard data when global sport filter changes
+  // Runs on mount and whenever the global sport filter changes (single leaderboard load per change)
   useEffect(() => {
-    if (selectedSportGlobal) {
-      fetchLeaderboardData();
-    }
+    fetchLeaderboardData();
   }, [selectedSportGlobal]);
 
-  // Track if leaderboard data has been loaded initially
-  const [leaderboardDataInitialized, setLeaderboardDataInitialized] = useState(false);
-
-  // Fetch personal stats after leaderboard data is loaded initially or when personal sport filter changes
+  // Runs on mount and whenever the personal sport filter changes; independent of the leaderboard,
+  // so both load in parallel
   useEffect(() => {
-    if (leaderboardData && !leaderboardDataInitialized) {
-      setLeaderboardDataInitialized(true);
-      fetchCurrentUserStats();
-    }
-  }, [leaderboardData, leaderboardDataInitialized]);
-
-  // Fetch personal stats when personal sport filter changes (but not when global filter changes)
-  useEffect(() => {
-    if (leaderboardDataInitialized) {
-      fetchCurrentUserStats();
-    }
+    fetchCurrentUserStats();
   }, [selectedSportPersonal]);
 
   const fetchCurrentUserStats = async () => {

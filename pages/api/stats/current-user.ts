@@ -67,72 +67,49 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     });
 
-    // Get user's ranking among all non-admin users with predictions (consistent with leaderboard)
-    const allUsers = await prisma.user.findMany({
-      where: {
-        role: {
-          not: 'admin'
-        }
-      },
-      include: {
-        bets: {
-          include: {
-            game: {
-              include: {
-                competition: true
-              }
-            }
-          }
-        }
-      }
-    });
-
-    const userRankings = allUsers
-      .map((u) => {
-        // Only count bets from finished games for ranking
-        const finishedGameBets = u.bets.filter((bet: any) => {
-          const statusMatch = bet.game.status === 'FINISHED' || bet.game.status === 'LIVE';
-          const sportMatch = !sportFilter || bet.game.competition.sportType === sportFilter;
-          return statusMatch && sportMatch;
-        });
-        return {
-          id: u.id,
-          totalPoints: finishedGameBets.reduce((sum: number, bet: { points: number }) => sum + bet.points, 0),
-          totalPredictions: finishedGameBets.length
-        };
-      })
-      .filter(u => u.totalPredictions > 0) // Only include users with predictions
+    // Ranking among non-admin users with at least one bet on a finished/live game (consistent with
+    // leaderboard): the database sums points per user instead of loading every bet of every user.
+    const sportGameWhere = sportFilter ? { competition: { sportType: sportFilter } } : {};
+    const [pointsByUser, nonAdminUsers] = await Promise.all([
+      prisma.bet.groupBy({
+        by: ['userId'],
+        where: { game: { status: { in: ['FINISHED', 'LIVE'] }, ...sportGameWhere } },
+        _sum: { points: true },
+        _count: { _all: true }
+      }),
+      prisma.user.findMany({ where: { role: { not: 'admin' } }, select: { id: true } })
+    ]);
+    const nonAdminIds = new Set(nonAdminUsers.map(u => u.id));
+    const userRankings = pointsByUser
+      .filter(u => nonAdminIds.has(u.userId) && u._count._all > 0)
+      .map(u => ({ id: u.userId, totalPoints: u._sum.points ?? 0 }))
       .sort((a, b) => b.totalPoints - a.totalPoints);
 
-    // 0 = not ranked yet (no bet on a finished game)
-    const ranking = userRankings.findIndex((u) => u.id === user.id) + 1;
+    // 0 = not ranked yet (no bet on a finished game). Ties: players with the same points share
+    // the best position, so the rank doesn't depend on database row order.
+    const ranking = userRankings.some(u => u.id === user.id)
+      ? userRankings.filter(u => u.totalPoints > totalPoints).length + 1
+      : 0;
     const rankedPlayers = userRankings.length;
 
     // Moyenne par match: points ÷ finished games in the user's competitions (missed games count
     // as 0), same definition as "Meilleure Moyenne par Match" in /api/stats/leaderboard.
     const userCompetitions = await prisma.competitionUser.findMany({
-      where: {
-        userId: user.id,
-        ...(sportFilter ? { competition: { sportType: sportFilter } } : {})
-      },
-      include: {
-        competition: {
-          include: {
-            games: {
-              where: {
-                status: { in: ['FINISHED', 'LIVE'] },
-                AND: [
-                  { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
-                  { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } }
-                ]
-              },
-              select: { id: true }
-            }
-          }
-        }
-      }
+      where: { userId: user.id, ...sportGameWhere },
+      select: { competitionId: true }
     });
-    const totalFinishedGames = userCompetitions.reduce((sum, uc) => sum + uc.competition.games.length, 0);
+    const totalFinishedGames = userCompetitions.length > 0
+      ? await prisma.game.count({
+          where: {
+            competitionId: { in: userCompetitions.map(uc => uc.competitionId) },
+            status: { in: ['FINISHED', 'LIVE'] },
+            AND: [
+              { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
+              { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } }
+            ]
+          }
+        })
+      : 0;
     const averagePoints = totalFinishedGames > 0
       ? parseFloat((totalPoints / totalFinishedGames).toFixed(3))
       : 0;

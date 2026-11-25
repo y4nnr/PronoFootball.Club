@@ -23,16 +23,20 @@ export function classifyBet(
     : 'wrong';
 }
 
-type StreakBet = { score1: number; score2: number; game: { date: Date | string; status?: string; homeScore: number | null; awayScore: number | null } };
+type StreakBet = { gameId: string; score1: number; score2: number; game: { date: Date | string; status?: string; homeScore: number | null; awayScore: number | null } };
 
 /**
  * Longest runs of consecutive bets (chronological) with a right outcome ("série de points") and with
  * an exact score. A game the user forgot to bet on doesn't break a run: only placed bets count.
+ * Games with the same kickoff are ordered by game id, so the result never depends on row order.
  */
 export function calculateStreaks(bets: StreakBet[]) {
   const sorted = bets
     .filter(b => classifyBet(b, b.game) !== null)
-    .sort((a, b) => new Date(a.game.date).getTime() - new Date(b.game.date).getTime());
+    .sort((a, b) =>
+      new Date(a.game.date).getTime() - new Date(b.game.date).getTime() ||
+      (a.gameId < b.gameId ? -1 : a.gameId > b.gameId ? 1 : 0)
+    );
 
   const best = { points: { len: 0, start: null as Date | null, end: null as Date | null },
                  exact: { len: 0, start: null as Date | null, end: null as Date | null } };
