@@ -30,7 +30,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const competitions = await prisma.competition.findMany({
       where: filterSportType ? { sportType: filterSportType } : undefined,
       include: {
-        winner: true
+        // id + name only: this is sent to every player (never the hash, email or photo)
+        winner: { select: { id: true, name: true } }
       }
     });
 
