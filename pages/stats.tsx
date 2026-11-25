@@ -33,6 +33,8 @@ interface UserStats {
   exactStreakEnd?: string;
   forgottenBets?: number;
   exactScores?: number;
+  correctOutcomes?: number; // right result, not the exact score (1-N-2)
+  goodResults?: number;     // exactScores + correctOutcomes
 }
 
 interface LeaderboardUser {
@@ -79,7 +81,8 @@ interface CurrentUserStats {
   longestStreak: number;
   exactScoreStreak: number;
   wins: number;
-  ranking: number;
+  ranking: number; // 0 = not ranked yet
+  rankedPlayers: number;
   averagePoints: number; // points ÷ finished games in the user's competitions (moyenne par match)
   totalFinishedGames: number;
   exactScores: number;
@@ -222,9 +225,11 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
     if (!leaderboardData) return { pointsStreaks: [], exactScoreStreaks: [] };
     
     const pointsStreaks = [...leaderboardData.topPlayersByPoints]
+      .filter(user => user.stats.longestStreak > 0)
       .sort((a, b) => b.stats.longestStreak - a.stats.longestStreak)
-      .slice(0, 25)
+      .slice(0, 10)
       .map(user => ({
+        id: user.id,
         name: user.name,
         streak: user.stats.longestStreak,
         avatar: user.avatar,
@@ -233,9 +238,11 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
       }));
 
     const exactScoreStreaks = [...leaderboardData.topPlayersByPoints]
+      .filter(user => user.stats.exactScoreStreak > 0)
       .sort((a, b) => b.stats.exactScoreStreak - a.stats.exactScoreStreak)
-      .slice(0, 25)
+      .slice(0, 10)
       .map(user => ({
+        id: user.id,
         name: user.name,
         streak: user.stats.exactScoreStreak,
         avatar: user.avatar,
@@ -277,10 +284,61 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
   const { pointsStreaks, exactScoreStreaks } = getStreakLeaderboards();
   const competitionsWonLeaderboard = getCompetitionsWonLeaderboard();
 
-  function truncateTo3Decimals(num: number | string) {
-    const n = typeof num === 'string' ? parseFloat(num) : num;
-    return (Math.trunc(n * 1000) / 1000).toFixed(3);
+  function formatAverage(num: number | string) {
+    return Number(num).toFixed(3);
   }
+
+  // "Depuis …" subtitles: rugby only exists since Six Nations 2026 (#13)
+  const sinceAllTime = selectedSportGlobal === 'RUGBY' ? 'Depuis Six Nations 2026' : 'Depuis UEFA Euro 2016';
+  const sinceRecent = selectedSportGlobal === 'RUGBY' ? 'Depuis Six Nations 2026' : 'Depuis Champions League 25/26';
+
+  const formatShortDate = (d?: string) => d ? new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '';
+
+  // Ranking card with the same look as the other "Statistiques Globales" cards
+  const renderRankingCard = (
+    title: string,
+    subtitle: string,
+    rows: Array<{ id: string; name: string; detail: string; value: number | string }>
+  ) => (
+    <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between">
+      <div className="bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-accent-dark-500 px-4 py-3">
+        <h3 className="text-gray-900 dark:text-gray-100 text-base font-bold">{title}</h3>
+        <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">{subtitle}</div>
+      </div>
+      <div className="p-4">
+        <div className="space-y-3">
+          {loading ? (
+            <div className="text-center py-4">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mx-auto"></div>
+              <p className="text-sm text-neutral-500 dark:text-gray-400 mt-2">{t('loading')}...</p>
+            </div>
+          ) : rows.length > 0 ? (
+            rows.map((row, index) => (
+              <div key={row.id} className={`flex items-center justify-between p-3 rounded-xl border border-neutral-200/50 dark:border-gray-600 ${
+                row.id === currentUser.id ? "bg-blue-50 dark:!bg-[rgb(40,40,40)] ring-2 ring-blue-300 dark:ring-accent-dark-500 border-blue-300 dark:border-accent-dark-500" : "bg-white dark:bg-[rgb(58,58,58)]"
+              }`}>
+                <div className="flex items-center space-x-3">
+                  <span className={`text-lg font-medium mr-2 ${index === 0 ? 'text-yellow-500 dark:text-yellow-400' : index === 1 ? 'text-gray-400 dark:text-gray-500' : index === 2 ? 'text-orange-500 dark:text-orange-400' : 'text-gray-700 dark:text-gray-300'}`}>{index + 1}.</span>
+                  <img
+                    src={getUserAvatar(row.name)}
+                    alt={row.name}
+                    className="w-8 h-8 rounded-full object-cover border border-neutral-200 dark:border-gray-600 dark:bg-white dark:p-0.5"
+                  />
+                  <div>
+                    <span className="font-medium text-neutral-900 dark:text-gray-100">{row.name}</span>
+                    <p className="text-xs text-neutral-500 dark:text-gray-400">{row.detail}</p>
+                  </div>
+                </div>
+                <span className="font-semibold text-neutral-900 dark:text-gray-100">{row.value}</span>
+              </div>
+            ))
+          ) : (
+            <div className="text-center py-4 text-neutral-500 dark:text-gray-400">{t('stats.noDataAvailable')}</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 
   const handleUserClick = async (user: LeaderboardUser) => {
     if (expandedUserId === user.id) {
@@ -393,10 +451,14 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                     <span className='p-3 bg-accent-500 dark:bg-accent-dark-600 rounded-full shadow-lg mr-2 flex items-center justify-center'>
                       <TrophyIcon className="h-6 w-6 text-white" />
                     </span>
-                    <span className="text-xl md:text-2xl lg:text-3xl text-gray-800 dark:text-gray-100">#{currentUserStats.ranking} <span className="text-lg md:text-xl lg:text-2xl">({currentUserStats.totalPoints} points)</span></span>
+                    {currentUserStats.ranking > 0 ? (
+                      <span className="text-xl md:text-2xl lg:text-3xl text-gray-800 dark:text-gray-100">#{currentUserStats.ranking} <span className="text-lg md:text-xl lg:text-2xl">({currentUserStats.totalPoints} points)</span></span>
+                    ) : (
+                      <span className="text-xl md:text-2xl text-gray-800 dark:text-gray-100">Pas encore classé</span>
+                    )}
                   </div>
                   <div className="text-base text-gray-800 dark:text-gray-200">{t('stats.allTimeRanking')}</div>
-                  <div className="text-xs text-gray-500 dark:text-gray-400">{t('stats.outOfUsers', { count: leaderboardData?.totalUsers || 0 })}</div>
+                  <div className="text-xs text-gray-500 dark:text-gray-400">{t('stats.outOfUsers', { count: currentUserStats.rankedPlayers })}</div>
                 </>
               )}
             </div>
@@ -413,7 +475,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                     <span className='p-3 bg-accent-500 dark:bg-accent-dark-600 rounded-full shadow-lg mr-2 flex items-center justify-center'>
                       <ChartBarIcon className="h-6 w-6 text-white" />
                     </span>
-                    <span className="text-xl md:text-2xl lg:text-3xl text-gray-800 dark:text-gray-100">{truncateTo3Decimals(currentUserStats.averagePoints)}</span>
+                    <span className="text-xl md:text-2xl lg:text-3xl text-gray-800 dark:text-gray-100">{formatAverage(currentUserStats.averagePoints)}</span>
                   </div>
                   <div className="text-base text-gray-800 dark:text-gray-200">{t('stats.avgPointsGame')}</div>
                   <div className="text-xs text-gray-500 dark:text-gray-400">{t('stats.basedOnGames', { count: currentUserStats.totalFinishedGames })}</div>
@@ -513,7 +575,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                   {t('stats.topPlayersAllTime')}
                 </h3>
                 <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Depuis UEFA Euro 2016
+                  {sinceAllTime}
                 </div>
               </div>
               {/* Content Section */}
@@ -603,7 +665,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                   Meilleure Moyenne par Pari
                 </h3>
                 <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Depuis Champions League 25/26 · Min. 50 paris placés
+                  {sinceRecent} · Min. 50 paris placés
                 </div>
               </div>
               {/* Content Section */}
@@ -631,7 +693,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                           <p className="text-xs text-neutral-500 dark:text-gray-400">{(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} {t('stats.paris')}</p>
                         </div>
                       </div>
-                      <span className="font-semibold text-neutral-900 dark:text-gray-100">{truncateTo3Decimals(player.averagePoints ?? 0)}</span>
+                      <span className="font-semibold text-neutral-900 dark:text-gray-100">{formatAverage(player.averagePoints ?? 0)}</span>
                     </div>
                   ))
                 ) : (
@@ -649,7 +711,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                   Meilleure Moyenne par Match
                 </h3>
                 <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Depuis UEFA Euro 2016 · Min. 50 matchs terminés
+                  {sinceAllTime} · Min. 50 matchs terminés
                 </div>
               </div>
               {/* Content Section */}
@@ -677,7 +739,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                           <p className="text-xs text-neutral-500 dark:text-gray-400">{(player.stats as any)?.totalFinishedGames ?? 0} {t('stats.games')}</p>
                         </div>
                       </div>
-                      <span className="font-semibold text-neutral-900 dark:text-gray-100">{truncateTo3Decimals((player as any).averagePerGame ?? 0)}</span>
+                      <span className="font-semibold text-neutral-900 dark:text-gray-100">{formatAverage((player as any).averagePerGame ?? 0)}</span>
                     </div>
                   ))
                 ) : (
@@ -687,6 +749,21 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
               </div>
             </div>
 
+            {/* Total Bons Résultats = 1-N-2 + exact scores */}
+            {renderRankingCard(
+              'Total Bons Résultats',
+              `${sinceRecent} · 1-N-2 + scores exacts`,
+              [...(leaderboardData?.topPlayersByPoints ?? [])]
+                .sort((a, b) => (b.stats.goodResults || 0) - (a.stats.goodResults || 0))
+                .slice(0, 10)
+                .map(player => ({
+                  id: player.id,
+                  name: player.name,
+                  detail: `${(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} ${t('stats.paris')}`,
+                  value: player.stats.goodResults || 0
+                }))
+            )}
+
             {/* Total 1-N-2 Corrects */}
             <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between">
               {/* Header Section */}
@@ -695,7 +772,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                   Total 1-N-2 Corrects
                 </h3>
                 <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Depuis Champions League 25/26
+                  {sinceRecent} · Paris à 1 point
                 </div>
               </div>
               {/* Content Section */}
@@ -744,7 +821,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                   {t('stats.mostExactScores')}
                 </h3>
                 <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Depuis Champions League 25/26
+                  {sinceRecent}
                 </div>
               </div>
               {/* Content Section */}
@@ -785,6 +862,30 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
               </div>
             </div>
 
+            {/* Plus longue série de points */}
+            {renderRankingCard(
+              'Plus longue série de points',
+              `${sinceRecent} · Paris consécutifs avec des points`,
+              pointsStreaks.map(s => ({
+                id: s.id,
+                name: s.name,
+                detail: s.startDate ? `du ${formatShortDate(s.startDate)} au ${formatShortDate(s.endDate)}` : '',
+                value: s.streak
+              }))
+            )}
+
+            {/* Plus longue série de scores exacts */}
+            {renderRankingCard(
+              'Plus longue série de scores exacts',
+              `${sinceRecent} · Scores exacts consécutifs`,
+              exactScoreStreaks.map(s => ({
+                id: s.id,
+                name: s.name,
+                detail: s.startDate ? `du ${formatShortDate(s.startDate)} au ${formatShortDate(s.endDate)}` : '',
+                value: s.streak
+              }))
+            )}
+
             {/* No-Show (Shooters) */}
             <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between">
               {/* Header Section */}
@@ -793,7 +894,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                   No-Show (Shooters)
                 </h3>
                 <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Depuis Champions League 25/26
+                  {sinceRecent}
                 </div>
               </div>
               {/* Content Section */}
@@ -1000,6 +1101,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                                     {competition.name.includes('Euro') ? t('stats.europeanChampionship') : 
                                      competition.name.includes('World Cup') ? t('stats.fifaWorldCup') : 
                                      competition.name.includes('Champions League') ? t('stats.uefaChampionsLeague') :
+                                     competition.sportType === 'RUGBY' ? t('stats.rugbyCompetition') :
                                      t('stats.footballCompetition')}
                                   </div>
                                 </div>
@@ -1018,7 +1120,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                                 })}
                               </div>
                               <div className="text-sm text-neutral-500 dark:text-gray-400">
-                                {Math.ceil((new Date(competition.endDate).getTime() - new Date(competition.startDate).getTime()) / (1000 * 60 * 60 * 24))} {t('stats.days')}
+                                {Math.round((new Date(competition.endDate).getTime() - new Date(competition.startDate).getTime()) / (1000 * 60 * 60 * 24)) + 1} {t('stats.days')}
                               </div>
                             </td>
                             <td className="px-6 py-4 whitespace-nowrap">
@@ -1120,7 +1222,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
               Gains En Carrière
             </h2>
             <p className="text-xs text-gray-600 dark:text-gray-300 mt-1 ml-12">
-              Bilan financier sur l'ensemble des compétitions terminées avec mise
+              Bilan financier sur l'ensemble des compétitions terminées avec mise · calculé rétroactivement avec les règles de cagnotte actuelles
             </p>
           </div>
           <div className="p-4 md:p-6">

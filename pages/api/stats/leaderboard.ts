@@ -2,94 +2,11 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '../auth/[...nextauth]';
 import { prisma } from '../../../lib/prisma';
+import { calculateStreaks, countOutcomes } from '../../../lib/bet-outcome';
 
 const PLACEHOLDER_TEAM_NAMES = ['xxxx', 'xxx2', 'xxxx2'];
-
-// Helper function to calculate streaks
-function calculateStreaks(bets: any[]) {
-  if (bets.length === 0) {
-    return { longestStreak: 0, exactScoreStreak: 0 };
-  }
-
-  // Sort bets by game date to ensure chronological order
-  const sortedBets = [...bets].sort((a, b) => new Date(a.game.date).getTime() - new Date(b.game.date).getTime());
-  
-  let longestStreak = 0;
-  let currentStreak = 0;
-  let exactScoreStreak = 0;
-  let currentExactStreak = 0;
-
-  for (const bet of sortedBets) {
-    if (bet.points > 0) {
-      // Points streak
-      currentStreak++;
-      longestStreak = Math.max(longestStreak, currentStreak);
-    } else {
-      currentStreak = 0;
-    }
-
-    if (bet.points === 3) {
-      // Exact score streak
-      currentExactStreak++;
-      exactScoreStreak = Math.max(exactScoreStreak, currentExactStreak);
-    } else {
-      currentExactStreak = 0;
-    }
-  }
-
-  return { longestStreak, exactScoreStreak };
-}
-
-// Add interfaces for User, Bet, Competition
-interface Bet {
-  id: string;
-  points: number;
-  game: {
-    status: string;
-    date: Date;
-    competition: Competition;
-  };
-}
-
-interface User {
-  id: string;
-  name: string;
-  email: string;
-  createdAt: Date;
-  stats?: any;
-  bets: Bet[];
-}
-
-interface Competition {
-  id: string;
-  name: string;
-  startDate: Date;
-  endDate: Date;
-  status: string;
-  winner?: { id: string };
-  logo?: string;
-}
-
-interface UserStats {
-  totalPredictions: number;
-  totalPoints: number;
-  /** Bets and points since 2025-08-01 (Champions League 25/26) for moyenne par pari */
-  totalPredictionsRecent?: number;
-  totalPointsRecent?: number;
-  totalFinishedGames?: number; // all-time finished games in user's competitions (for moyenne par match)
-  exactScores: number;
-  correctOutcomes: number;
-  noShows: number;
-  forgottenBets: number;
-  accuracy: number;
-  wins: number;
-  longestStreak: number;
-  exactScoreStreak: number;
-  longestStreakStart: Date | null;
-  longestStreakEnd: Date | null;
-  exactStreakStart: Date | null;
-  exactStreakEnd: Date | null;
-}
+// Bet-level stats (exact scores, 1-N-2, streaks, no-shows) start with Champions League 25/26
+const RECENT_CUTOFF = new Date('2025-08-01');
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -147,233 +64,83 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return bets.filter((bet: any) => bet.game.competition.sportType === filterSportType);
     };
 
-    // Calculate stats for users who don't have UserStats records yet
+    // Per-user stats, recomputed from bets (sport-filtered); a UserStats row only contributes extra fields
     const usersWithCalculatedStats = await Promise.all(
-      users.map(async (user: User) => {
-        let stats = user.stats;
-        
-        // If no stats record exists, calculate from bets
-        if (!stats) {
-          // Only count bets from finished games for accurate averages
-          const finishedGameBets = user.bets.filter((bet: any) => 
-            bet.game.status === 'FINISHED' || bet.game.status === 'LIVE'
-          );
-          // Filter by sport type
-          const filteredFinishedBets = filterBetsBySport(finishedGameBets);
-          const totalBets = filteredFinishedBets.length;
-          const totalPoints = filteredFinishedBets.reduce((sum: number, bet: any) => sum + bet.points, 0);
-          // Calculate exact scores (3 points) - only from competitions starting August 2025 onwards
-          const exactScores = filteredFinishedBets.filter((bet: any) => 
-            bet.points === 3 && 
-            new Date(bet.game.competition.startDate) >= new Date('2025-08-01')
-          ).length;
+      users.map(async (user: any) => {
+        // Only count bets from finished games for accurate averages, filtered by sport
+        const filteredFinishedBets = filterBetsBySport(user.bets.filter((bet: any) =>
+          bet.game.status === 'FINISHED' || bet.game.status === 'LIVE'
+        ));
+        const totalBets = filteredFinishedBets.length;
+        const totalPoints = filteredFinishedBets.reduce((sum: number, bet: any) => sum + bet.points, 0);
+        const correctPredictions = filteredFinishedBets.filter((bet: any) => bet.points > 0).length;
+        const accuracy = totalBets > 0 ? (correctPredictions / totalBets) * 100 : 0;
 
-          // Calculate correct outcomes (1 point) - only from competitions starting August 2025 onwards
-          const correctOutcomes = filteredFinishedBets.filter((bet: any) => 
-            bet.points === 1 && 
-            new Date(bet.game.competition.startDate) >= new Date('2025-08-01')
-          ).length;
+        // Bet-level detail is only reliable from CL 25/26 onwards (older bets are reconstructed)
+        const recentBets = filteredFinishedBets.filter((bet: any) =>
+          new Date(bet.game.competition.startDate) >= RECENT_CUTOFF
+        );
+        // Exact / 1-N-2 / right results and streaks are judged on scores, not points (rugby, final bonus)
+        const { exactScores, correctOutcomes, goodResults } = countOutcomes(recentBets);
+        const streaks = calculateStreaks(recentBets);
+        const totalPredictionsRecent = recentBets.length;
+        const totalPointsRecent = recentBets.reduce((s: number, b: any) => s + b.points, 0);
 
-          // Calculate no-shows - games where user didn't bet but should have
-          const noShows = user.stats?.forgottenBets || 0;
-          // Calculate accuracy as percentage of correct predictions (1+ points) - only from finished games
-          const correctPredictions = filteredFinishedBets.filter((bet: any) => bet.points > 0).length;
-          const accuracy = totalBets > 0 ? (correctPredictions / totalBets) * 100 : 0;
-          
-          // Calculate forgotten bets - games user should have bet on but didn't
-          // Only count competitions starting August 2025 onwards (exclude old competitions)
-          // Exclude placeholder-team games (xxxx, xxx2, xxxx2) so they don't inflate no-shows
-          const userCompetitions = await prisma.competitionUser.findMany({
-            where: { 
-              userId: user.id,
-              ...(filterSportType ? {
-                competition: {
-                  sportType: filterSportType
-                }
-              } : {})
-            },
-            include: {
-              competition: {
-                include: {
-                  games: {
-                    where: {
-                      status: { in: ['FINISHED', 'LIVE'] },
-                      AND: [
-                        { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
-                        { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } }
-                      ]
-                    }
+        // Forgotten bets — games user should have bet on but didn't, competitions since CL 25/26 only.
+        // Exclude placeholder-team games (xxxx, xxx2, xxxx2) so they don't inflate no-shows
+        const userCompetitions = await prisma.competitionUser.findMany({
+          where: {
+            userId: user.id,
+            ...(filterSportType ? { competition: { sportType: filterSportType } } : {})
+          },
+          include: {
+            competition: {
+              include: {
+                games: {
+                  where: {
+                    status: { in: ['FINISHED', 'LIVE'] },
+                    AND: [
+                      { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
+                      { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } }
+                    ]
                   }
                 }
               }
             }
-          });
-          
-          const recentCompetitions = userCompetitions.filter((userComp: any) => 
-            new Date(userComp.competition.startDate) >= new Date('2025-08-01')
-          );
-          
-          let forgottenBets = 0;
-          for (const userComp of recentCompetitions) {
-            const competitionGames = userComp.competition.games;
-            const userBetsInCompetition = user.bets.filter((bet: any) => 
-              competitionGames.some((game: any) => game.id === bet.gameId)
-            );
-            forgottenBets += competitionGames.length - userBetsInCompetition.length;
           }
-          const totalFinishedGames = userCompetitions.reduce((sum: number, uc: any) => sum + uc.competition.games.length, 0);
-          const recentBetsForPari = filteredFinishedBets.filter((bet: any) => 
-            new Date(bet.game.competition.startDate) >= new Date('2025-08-01')
-          );
-          const totalPredictionsRecent = recentBetsForPari.length;
-          const totalPointsRecent = recentBetsForPari.reduce((s: number, b: any) => s + b.points, 0);
-          
-          // Calculate actual competition wins (not games with points) - only completed competitions
-          const competitionWins = competitions.filter((comp: any) => comp.winner?.id === user.id && comp.status === 'COMPLETED').length;
-          
-          // Calculate streaks only from competitions starting August 2025 onwards
-          const recentBets = filteredFinishedBets.filter((bet: any) => 
-            new Date(bet.game.competition.startDate) >= new Date('2025-08-01')
-          );
-          const { longestStreak, exactScoreStreak } = calculateStreaks(recentBets);
-          
-          const longestStreakStart: Date | null = null;
-          const longestStreakEnd: Date | null = null;
-          const exactStreakStart: Date | null = null;
-          const exactStreakEnd: Date | null = null;
-          
-          stats = {
-            totalPredictions: totalBets,
-            totalPoints,
-            totalPredictionsRecent,
-            totalPointsRecent,
-            totalFinishedGames,
-            exactScores,
-            correctOutcomes,
-            noShows,
-            forgottenBets,
-            accuracy: Math.round(accuracy * 100) / 100,
-            wins: competitionWins, // Fixed: actual competition wins, not games with points
-            longestStreak,
-            exactScoreStreak,
-            longestStreakStart,
-            longestStreakEnd,
-            exactStreakStart,
-            exactStreakEnd
-          };
-        } else {
-          // For existing stats, recalculate competition wins and reset streaks to 0
-          const competitionWins = competitions.filter((comp: any) => comp.winner?.id === user.id && comp.status === 'COMPLETED').length;
-          
-          // Only count bets from finished games for accurate averages
-          const finishedGameBets = user.bets.filter((bet: any) => 
-            bet.game.status === 'FINISHED' || bet.game.status === 'LIVE'
-          );
-          // Filter by sport type
-          const filteredFinishedBets = filterBetsBySport(finishedGameBets);
-          
-          // Calculate exact scores (3 points) from bets - only from competitions starting August 2025 onwards
-          const exactScores = filteredFinishedBets.filter((bet: any) => 
-            bet.points === 3 && 
-            new Date(bet.game.competition.startDate) >= new Date('2025-08-01')
-          ).length;
+        });
 
-          // Calculate correct outcomes (1 point) from bets - only from competitions starting August 2025 onwards
-          const correctOutcomes = filteredFinishedBets.filter((bet: any) => 
-            bet.points === 1 && 
-            new Date(bet.game.competition.startDate) >= new Date('2025-08-01')
-          ).length;
-
-          // Calculate no-shows - games where user didn't bet but should have
-          const noShows = user.stats?.forgottenBets || 0;
-          
-          // Calculate forgotten bets - games user should have bet on but didn't
-          // Only count competitions starting August 2025 onwards (exclude old competitions)
-          // Exclude placeholder-team games (xxxx, xxx2, xxxx2) so they don't inflate no-shows
-          const userCompetitions = await prisma.competitionUser.findMany({
-            where: { 
-              userId: user.id,
-              ...(filterSportType ? {
-                competition: {
-                  sportType: filterSportType
-                }
-              } : {})
-            },
-            include: {
-              competition: {
-                include: {
-                  games: {
-                    where: {
-                      status: { in: ['FINISHED', 'LIVE'] },
-                      AND: [
-                        { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
-                        { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } }
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          });
-          
-          const recentCompetitions = userCompetitions.filter((userComp: any) => 
-            new Date(userComp.competition.startDate) >= new Date('2025-08-01')
+        let forgottenBets = 0;
+        for (const userComp of userCompetitions) {
+          if (new Date(userComp.competition.startDate) < RECENT_CUTOFF) continue;
+          const competitionGames = userComp.competition.games;
+          const userBetsInCompetition = user.bets.filter((bet: any) =>
+            competitionGames.some((game: any) => game.id === bet.gameId)
           );
-          
-          let forgottenBets = 0;
-          for (const userComp of recentCompetitions) {
-            const competitionGames = userComp.competition.games;
-            const userBetsInCompetition = user.bets.filter((bet: any) => 
-              competitionGames.some((game: any) => game.id === bet.gameId)
-            );
-            forgottenBets += competitionGames.length - userBetsInCompetition.length;
-          }
-          // All-time finished games for Moyenne par Match
-          const totalFinishedGames = userCompetitions.reduce((sum: number, uc: any) => sum + uc.competition.games.length, 0);
-          const recentBetsForPari = filteredFinishedBets.filter((bet: any) => 
-            new Date(bet.game.competition.startDate) >= new Date('2025-08-01')
-          );
-          const totalPredictionsRecent = recentBetsForPari.length;
-          const totalPointsRecent = recentBetsForPari.reduce((s: number, b: any) => s + b.points, 0);
-          
-          // Calculate streaks only from competitions starting August 2025 onwards
-          const recentBets = filteredFinishedBets.filter((bet: any) => 
-            new Date(bet.game.competition.startDate) >= new Date('2025-08-01')
-          );
-          const { longestStreak, exactScoreStreak } = calculateStreaks(recentBets);
-          
-          const longestStreakStart: Date | null = null;
-          const longestStreakEnd: Date | null = null;
-          const exactStreakStart: Date | null = null;
-          const exactStreakEnd: Date | null = null;
-
-          // Recalculate totalPredictions and totalPoints from filtered bets
-          const totalBets = filteredFinishedBets.length;
-          const totalPoints = filteredFinishedBets.reduce((sum: number, bet: any) => sum + bet.points, 0);
-          const correctPredictions = filteredFinishedBets.filter((bet: any) => bet.points > 0).length;
-          const accuracy = totalBets > 0 ? (correctPredictions / totalBets) * 100 : 0;
-
-          stats = {
-            ...stats,
-            totalPredictions: totalBets,
-            totalPoints,
-            totalPredictionsRecent,
-            totalPointsRecent,
-            totalFinishedGames,
-            exactScores,
-            correctOutcomes,
-            noShows,
-            forgottenBets,
-            accuracy: Math.round(accuracy * 100) / 100,
-            wins: competitionWins, // Fixed: actual competition wins
-            longestStreak,
-            exactScoreStreak,
-            longestStreakStart,
-            longestStreakEnd,
-            exactStreakStart,
-            exactStreakEnd
-          };
+          forgottenBets += competitionGames.length - userBetsInCompetition.length;
         }
+        // All-time finished games for Moyenne par Match
+        const totalFinishedGames = userCompetitions.reduce((sum: number, uc: any) => sum + uc.competition.games.length, 0);
+
+        // Actual competition wins (not games with points) - only completed competitions
+        const competitionWins = competitions.filter((comp: any) => comp.winner?.id === user.id && comp.status === 'COMPLETED').length;
+
+        const stats = {
+          ...(user.stats ?? {}),
+          totalPredictions: totalBets,
+          totalPoints,
+          totalPredictionsRecent,
+          totalPointsRecent,
+          totalFinishedGames,
+          exactScores,
+          correctOutcomes,
+          goodResults,
+          noShows: user.stats?.forgottenBets || 0,
+          forgottenBets,
+          accuracy: Math.round(accuracy * 100) / 100,
+          wins: competitionWins,
+          ...streaks
+        };
 
         // Generate avatar initials
         const nameParts = user.name.split(' ');
