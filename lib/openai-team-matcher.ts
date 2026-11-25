@@ -1,10 +1,12 @@
 /**
- * OpenAI Team Matcher
+ * AI Team Matcher (file and export names kept from the OpenAI era; now backed by Claude)
  * 
- * Uses OpenAI to match team names when rule-based matching fails or has low confidence.
+ * Uses Claude to match team names when rule-based matching fails or has low confidence.
  * This is a fallback mechanism for edge cases where team names have variations,
  * abbreviations, or different naming conventions.
  */
+
+import { generateText } from './claude';
 
 interface Team {
   id: string;
@@ -158,47 +160,11 @@ Rules:
 
 Return the JSON array now:`;
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini', // Using same model as news generation
-        temperature: 0.1, // Low temperature for consistent matching
-        max_tokens: 2000, // Enough for multiple matches
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a precise team name matching assistant. Return only valid JSON arrays.',
-          },
-          {
-            role: 'user',
-            content: prompt,
-          },
-        ],
-      }),
+    const content = await generateText({
+      system: 'You are a precise team name matching assistant. Return only valid JSON arrays.',
+      prompt,
     });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('❌ OpenAI API error:', errorText);
-      console.error(`❌ OpenAI API status: ${response.status}`);
-      throw new Error(`OpenAI API error: ${response.status} - ${errorText}`);
-    }
-
-    const data = await response.json() as {
-      choices?: { message?: { content?: string | null } }[];
-    };
-
-    const content = data.choices?.[0]?.message?.content?.trim();
-    console.log(`📝 OpenAI raw response length: ${content?.length || 0} characters`);
-    if (!content) {
-      console.error('❌ OpenAI returned empty response');
-      console.error('❌ OpenAI response data:', JSON.stringify(data, null, 2));
-      throw new Error('Empty response from OpenAI');
-    }
+    console.log(`📝 Claude raw response length: ${content.length} characters`);
 
     // Parse JSON response (handle markdown code blocks if present)
     let jsonContent = content;

@@ -4,6 +4,7 @@ import { authOptions } from './auth/[...nextauth]';
 import { prisma } from '../../lib/prisma';
 import { computeFinalStandings } from '../../lib/competition-completion';
 import { computeStandingsAtDate } from '../../lib/classement';
+import { generateText, hasClaudeApiKey } from '../../lib/claude';
 
 type NewsItem = {
   date: string;
@@ -112,9 +113,9 @@ type FinalStandingForPrompt = {
 async function generateFinaleSummary(params: {
   competitionName: string;
   finalStandings: FinalStandingForPrompt[];
-  openAIApiKey: string | null;
+  aiApiKey: string | null;
 }): Promise<string> {
-  const { competitionName, finalStandings, openAIApiKey } = params;
+  const { competitionName, finalStandings, aiApiKey } = params;
 
   const lastPosition = finalStandings[finalStandings.length - 1].position;
   const champions = finalStandings.filter(s => s.position === 1);
@@ -144,7 +145,7 @@ async function generateFinaleSummary(params: {
       .map(r => `${r.user.name} (${r.totalPoints} pts, ${r.exactScores} scores exacts, ${r.shooters} shooters, écart ${r.totalScoreDifference})`)
       .join(' / ');
 
-  // Hardcoded fallback if no OpenAI key or call fails. Always definitive.
+  // Hardcoded fallback if no Claude API key or call fails. Always definitive.
   const buildFallback = () => {
     const champLabel = champions.length > 1 ? 'Co-champions' : 'Champion';
     const hostLabel = hosts.length > 1 ? 'Hôtes du dîner' : 'Hôte du dîner';
@@ -157,7 +158,7 @@ async function generateFinaleSummary(params: {
     return `${competitionName} terminée. ${champLabel} : ${formatPlayers(champions)}. ${hostLabel} : ${formatPlayers(hosts)}.${almostChamp}${almostHost}`;
   };
 
-  if (!openAIApiKey) {
+  if (!aiApiKey) {
     return buildFallback();
   }
 
@@ -257,31 +258,10 @@ Génère maintenant la news de fin de compétition pour "${competitionName}".
 `.trim();
 
   try {
-    const completionRes = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${openAIApiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        temperature: 0.7,
-        max_tokens: 220,
-        messages: [{ role: 'user', content: prompt }],
-      }),
-    });
-
-    if (!completionRes.ok) {
-      console.error('OpenAI API error (finale):', await completionRes.text());
-      return buildFallback();
-    }
-
-    const data = (await completionRes.json()) as { choices?: { message?: { content?: string | null } }[] };
-    const content = data.choices?.[0]?.message?.content?.trim();
-    if (!content) return buildFallback();
+    const content = await generateText({ prompt });
     return content.replace(/\s+/g, ' ').replace(/\n/g, ' ');
   } catch (error) {
-    console.error('Error generating finale summary with OpenAI:', error);
+    console.error('Error generating finale summary with Claude:', error);
     return buildFallback();
   }
 }
@@ -313,18 +293,18 @@ async function generateSummaryForMatchDay(params: {
       totalPoints: number;
     }[];
   }>;
-  openAIApiKey: string | null;
+  aiApiKey: string | null;
   isFinale?: boolean;
   finalStandings?: FinalStandingForPrompt[];
 }) {
-  const { competitionName, competitionId, matchDayDate, games, rankingEvolution, openAIApiKey, isFinale, finalStandings } = params;
+  const { competitionName, competitionId, matchDayDate, games, rankingEvolution, aiApiKey, isFinale, finalStandings } = params;
 
   // Finale branch: dedicated prompt that names champion(s) + dinner host(s).
   if (isFinale && finalStandings && finalStandings.length > 0) {
     return await generateFinaleSummary({
       competitionName,
       finalStandings,
-      openAIApiKey,
+      aiApiKey,
     });
   }
 
@@ -432,7 +412,7 @@ async function generateSummaryForMatchDay(params: {
       score: `${g.homeScore}-${g.awayScore}`,
     }));
 
-  // Build context for OpenAI
+  // Build context for Claude
   const contextForAI = {
     classementAvant: rankingBefore ? rankingBefore.rankings.map(r => ({
       pseudo: r.userName,
@@ -456,8 +436,8 @@ async function generateSummaryForMatchDay(params: {
     matchsJoues: matchResults,
   };
 
-  // Fallback if no OpenAI key
-  if (!openAIApiKey || totalGames === 0) {
+  // Fallback if no Claude API key
+  if (!aiApiKey || totalGames === 0) {
     const dateLabel = formatDisplayDate(matchDayDate);
     if (!totalGames) {
       return `Aucun match joué le ${dateLabel} en ${competitionName}.`;
@@ -538,42 +518,11 @@ ${JSON.stringify(contextForAI, null, 2)}
 Génère maintenant UNE phrase résumant la journée du ${formattedDate} pour la compétition "${competitionName}".
 `.trim();
 
-    const completionRes = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${openAIApiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        temperature: 0.7,
-        max_tokens: 150,
-        messages: [
-          {
-            role: 'user',
-            content: prompt,
-          },
-        ],
-      }),
-    });
-
-    if (!completionRes.ok) {
-      console.error('OpenAI API error:', await completionRes.text());
-      throw new Error('OpenAI API error');
-    }
-
-    const data = (await completionRes.json()) as {
-      choices?: { message?: { content?: string | null } }[];
-    };
-
-    const content = data.choices?.[0]?.message?.content?.trim();
-    if (!content) {
-      throw new Error('Empty response from OpenAI');
-    }
+    const content = await generateText({ prompt });
 
     return content.replace(/\s+/g, ' ').replace(/\n/g, ' ');
   } catch (error) {
-    console.error('Error generating news summary with OpenAI:', error);
+    console.error('Error generating news summary with Claude:', error);
     const dateLabel = formatDisplayDate(matchDayDate);
     const topPerformer = playerPerformances
       .sort((a, b) => b.pointsOnDay - a.pointsOnDay)[0];
@@ -694,7 +643,7 @@ export default async function handler(
 
     // 4) If generate=true, generate and store news in DB
     if (shouldGenerate) {
-      const openAIApiKey = process.env.OPENAI_API_KEY || null;
+      const aiApiKey = hasClaudeApiKey() ? process.env.ANTHROPIC_API_KEY! : null;
 
       for (const competition of competitionsToProcess) {
 
@@ -997,7 +946,7 @@ export default async function handler(
               })),
             })),
             rankingEvolution,
-            openAIApiKey,
+            aiApiKey,
             isFinale,
             finalStandings,
           });

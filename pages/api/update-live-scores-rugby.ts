@@ -1445,7 +1445,7 @@ export default async function handler(
         reason: fm.reason,
         id: fm.externalMatch.id
       })));
-      const openAIApiKey = process.env.OPENAI_API_KEY || null;
+      const openAIApiKey = process.env.ANTHROPIC_API_KEY || null; // AI matcher now uses Claude
       console.log(`🔑 OpenAI API key present: ${openAIApiKey ? 'YES' : 'NO'}`);
       
       if (openAIApiKey) {
@@ -1912,7 +1912,7 @@ export default async function handler(
       debug: {
         failedMatchesCount: failedMatches.length,
         openAIAttempted: failedMatches.length > 0,
-        openAIKeyPresent: !!process.env.OPENAI_API_KEY,
+        openAIKeyPresent: !!process.env.ANTHROPIC_API_KEY,
         openAIMatchedCount: openAIMatchedCount,
         openAIExternalIdSetCount: openAIExternalIdSetCount
       }
