@@ -238,18 +238,15 @@ Important :
 - Un "shooter" est une bourde / un prono manqué (sanction = un verre à boire). Jamais positif.
 
 Qualité du français (relire AVANT de répondre) :
-- Écris les nombres en lettres si ≤ douze, en chiffres au-delà. Les valeurs numériques d'écart aux scores réels (souvent > 100) se mettent en chiffres.
-- "zéro" est INVARIABLE : écrire "zéro point", "zéro shooter", "zéro score exact" (JAMAIS "zéros points").
-- Nombres composés : traits d'union entre éléments ("quatre-vingt-sept", "cent-trente-cinq").
-- "cent" et "vingt" prennent un s pluriel SEULEMENT s'ils terminent le nombre ("deux cents", "quatre-vingts") et PAS s'ils sont suivis d'un autre nombre ("deux cent trente", "quatre-vingt-sept").
+- Écris TOUS les nombres en chiffres, jamais en lettres : "87 points", "12 scores exacts", "0 point", "1 shooter", "à la 4ᵉ place". Les écarts aux scores réels aussi ("235 contre 280").
 - Accords : vérifier pluriels, genres, participes passés avant de répondre.
 - Pas de fautes : en cas de doute sur un mot, choisis une alternative certaine.
 
 Exemples de bonnes formulations :
-- Sans départage : "Yann remporte la Ligue des Champions 25/26 avec quatre-vingt-sept points et douze scores exacts ; Nono offrira le dîner avec ses quarante-et-un points."
+- Sans départage : "Yann remporte la Ligue des Champions 25/26 avec 87 points et 12 scores exacts ; Nono offrira le dîner avec ses 41 points."
 - Avec co-champions : "Steph et Keke co-champions du Top 14 à égalité parfaite ; le dîner est pour Fifi, dernier de la promotion."
-- Avec départage par écart au sommet : "Yann sacré champion du Six Nations 2026 à dix points, devançant Benouz sur l'écart aux scores réels (235 contre 280) ; Fifi offrira le dîner avec zéro point."
-- Avec départage par écart au dernier : "Yann champion à quatre-vingts points ; Steph offrira le dîner avec ses vingt points, Fifi ayant évité l'addition grâce à un meilleur écart aux scores réels (60 contre 90)."
+- Avec départage par écart au sommet : "Yann sacré champion du Six Nations 2026 à 10 points, devançant Benouz sur l'écart aux scores réels (235 contre 280) ; Fifi offrira le dîner avec 0 point."
+- Avec départage par écart au dernier : "Yann champion à 80 points ; Steph offrira le dîner avec ses 20 points, Fifi ayant évité l'addition grâce à un meilleur écart aux scores réels (60 contre 90)."
 
 Données (format JSON) :
 ${JSON.stringify(contextForAI, null, 2)}
@@ -467,10 +464,7 @@ Contraintes de sortie :
 - Ne pas inventer de contexte ou de résultats : uniquement basé sur les données fournies.
 
 Qualité du français (relire AVANT de répondre) :
-- Écris les nombres en lettres si ≤ douze, en chiffres au-delà (ex : "trois points", "vingt-cinq points").
-- "zéro" est INVARIABLE : écrire "zéro point", "zéro shooter", "zéro score exact" (JAMAIS "zéros points").
-- Nombres composés : traits d'union entre les éléments ("quatre-vingt-sept", "cent-trente-cinq").
-- "cent" et "vingt" prennent un s au pluriel SEULEMENT s'ils terminent le nombre ("deux cents", "quatre-vingts") et PAS quand suivis d'un autre nombre ("deux cent trente", "quatre-vingt-sept").
+- Écris TOUS les nombres en chiffres, jamais en lettres : "3 points", "25 points", "0 point", "2 scores exacts", "1 shooter", "à la 4ᵉ place".
 - Accords : vérifier pluriels, genres, participes passés avant de répondre.
 - Positions : "à la Xᵉ place" / "en Xᵉ position" (JAMAIS "au Xᵉ place").
 - Préfère "un point de plus / X points" plutôt que "X points ajoutés".
@@ -484,7 +478,7 @@ Contenu attendu :
 
 Règle CRITIQUE sur les shooters (à relire attentivement) :
 - Un "shooter" = un match où le joueur a OUBLIÉ DE PARIER. C'est factuel : la valeur est dans le champ "shooters" des données.
-- NE PAS confondre "shooter" avec "zéro point". Un joueur peut parier et mal prédire : il a 0 point mais 0 shooter. C'est un pronostic raté, pas un shooter.
+- NE PAS confondre "shooter" avec "0 point". Un joueur peut parier et mal prédire : il a 0 point mais 0 shooter. C'est un pronostic raté, pas un shooter.
 - Ne mentionner les shooters QUE si la valeur "shooters" > 0 dans les données du joueur pour ce jour. Si shooters = 0, INTERDIT d'utiliser les mots "shooter", "addition", "prono manqué", "bourde", ou toute référence à un verre / une note à régler.
 - Pour un joueur avec 0 point et 0 shooter ce jour-là : parler de pronostic raté, journée blanche, stagnation au classement, etc. — mais sans vocabulaire de sanction.
 - Quand on mentionne des shooters (valeur > 0), formuler comme une sanction : "s'offre un shooter de plus", "addition qui s'alourdit", sans moraliser.
@@ -497,20 +491,20 @@ Tu reçois pour cela :
 DISTINCTION CRITIQUE À NE JAMAIS CONFONDRE :
 - "en tête avec X points" doit TOUJOURS citer pointsTotauxCumules (le total au classement général).
 - "a marqué X points aujourd'hui/ce jour" cite pointsMarquesCeJour.
-- Un leader avec pointsTotauxCumules=25 et pointsMarquesCeJour=6 doit être présenté comme "en tête avec vingt-cinq points, dont six gagnés aujourd'hui" ou simplement "en tête avec vingt-cinq points" — JAMAIS "en tête avec six points".
+- Un leader avec pointsTotauxCumules=25 et pointsMarquesCeJour=6 doit être présenté comme "en tête avec 25 points, dont 6 gagnés aujourd'hui" ou simplement "en tête avec 25 points" — JAMAIS "en tête avec 6 points".
 - Même règle pour les shooters : shootersCeJour = compte du jour seulement. Si un joueur n'a shooté 0 fois aujourd'hui mais en a 9 au total, NE PAS écrire "9 shooters" dans le résumé du jour.
 
 Exemples de bonnes phrases :
-- "Nono prend la tête grâce à deux scores exacts, pendant que Yann chute à la quatrième place et s'offre deux shooters de plus." (OK si Yann a shootersCeJour > 0)
-- "Steph empoche six points et grimpe dans le top trois, mais Renato reste leader avec vingt-cinq points au total."
-- "Renato garde la première place avec vingt-cinq points, tandis que Yann et Steph font journée blanche sans marquer." (OK si shootersCeJour = 0)
-- "Peu avaient vu la victoire de Galatasaray : carnage dans les pronos, sauf Fifi qui engrange trois points et grimpe."
+- "Nono prend la tête grâce à 2 scores exacts, pendant que Yann chute à la 4ᵉ place et s'offre 2 shooters de plus." (OK si Yann a shootersCeJour > 0)
+- "Steph empoche 6 points et grimpe dans le top 3, mais Renato reste leader avec 25 points au total."
+- "Renato garde la première place avec 25 points, tandis que Yann et Steph font journée blanche sans marquer." (OK si shootersCeJour = 0)
+- "Peu avaient vu la victoire de Galatasaray : carnage dans les pronos, sauf Fifi qui engrange 3 points et grimpe."
 
 Exemples à NE PAS faire :
-- ❌ "Renato conserve la première place avec six points" si pointsTotauxCumules=25 et pointsMarquesCeJour=6 — c'est confondre "points du jour" avec "total au classement".
+- ❌ "Renato conserve la première place avec 6 points" si pointsTotauxCumules=25 et pointsMarquesCeJour=6 — c'est confondre "points du jour" avec "total au classement".
 - ❌ "Yann reste muet et continue d'accumuler les shooters" — si shootersCeJour = 0 dans les données.
 - ❌ "Steph s'offre une addition salée" — si Steph n'a pas de shootersCeJour ce jour.
-- ❌ "Baptiste enchaîne neuf shooters" si shootersCeJour=0 — même si le total compétition est 9, le résumé parle uniquement du jour.
+- ❌ "Baptiste enchaîne 9 shooters" si shootersCeJour=0 — même si le total compétition est 9, le résumé parle uniquement du jour.
 
 Données (format JSON compact) :
 ${JSON.stringify(contextForAI, null, 2)}
