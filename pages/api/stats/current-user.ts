@@ -3,6 +3,8 @@ import { getServerSession } from 'next-auth/next';
 import { authOptions } from '../auth/[...nextauth]';
 import { prisma } from '../../../lib/prisma';
 
+const PLACEHOLDER_TEAM_NAMES = ['xxxx', 'xxx2', 'xxxx2'];
+
 // Helper function to calculate streaks
 function calculateStreaks(bets: any[]) {
   if (bets.length === 0) {
@@ -255,9 +257,34 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       .sort((a, b) => b.totalPoints - a.totalPoints);
 
     const ranking = userRankings.findIndex((u) => u.id === user.id) + 1;
-    // Calculate average points with 3 decimal precision (consistent with leaderboard widget)
-    const averagePoints = calculatedStats.totalPredictions > 0 
-      ? parseFloat((calculatedStats.totalPoints / calculatedStats.totalPredictions).toFixed(3))
+
+    // Moyenne par match: points ÷ finished games in the user's competitions (missed games count
+    // as 0), same definition as "Meilleure Moyenne par Match" in /api/stats/leaderboard.
+    const userCompetitions = await prisma.competitionUser.findMany({
+      where: {
+        userId: user.id,
+        ...(sportType && sportType !== 'ALL' ? { competition: { sportType } } : {})
+      },
+      include: {
+        competition: {
+          include: {
+            games: {
+              where: {
+                status: { in: ['FINISHED', 'LIVE'] },
+                AND: [
+                  { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
+                  { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } }
+                ]
+              },
+              select: { id: true }
+            }
+          }
+        }
+      }
+    });
+    const totalFinishedGames = userCompetitions.reduce((sum, uc) => sum + uc.competition.games.length, 0);
+    const averagePoints = totalFinishedGames > 0
+      ? parseFloat((calculatedStats.totalPoints / totalFinishedGames).toFixed(3))
       : 0;
 
     const currentUserStats = {
@@ -269,6 +296,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       wins: calculatedStats.wins,
       ranking,
       averagePoints,
+      totalFinishedGames,
       exactScores: calculatedStats.exactScores,
       correctOutcomes: calculatedStats.correctOutcomes
     };

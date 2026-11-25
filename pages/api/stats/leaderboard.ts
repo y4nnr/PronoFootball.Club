@@ -381,10 +381,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase()
           : user.name.substring(0, 2).toUpperCase();
 
+        // No email here: this payload goes to every logged-in player.
         return {
           id: user.id,
           name: user.name,
-          email: user.email,
           avatar,
           stats,
           createdAt: user.createdAt

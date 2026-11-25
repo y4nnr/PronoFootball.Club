@@ -38,7 +38,6 @@ interface UserStats {
 interface LeaderboardUser {
   id: string;
   name: string;
-  email: string;
   avatar: string;
   stats: UserStats;
   createdAt: string;
@@ -81,7 +80,8 @@ interface CurrentUserStats {
   exactScoreStreak: number;
   wins: number;
   ranking: number;
-  averagePoints: number;
+  averagePoints: number; // points ÷ finished games in the user's competitions (moyenne par match)
+  totalFinishedGames: number;
   exactScores: number;
   correctOutcomes: number; // 1-point scores (correct outcome but not exact score)
 }
@@ -116,7 +116,6 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
       if (response.ok) {
         const data = await response.json();
         setLeaderboardData(data);
-        console.log('Leaderboard data:', data);
       }
     } catch (error) {
       console.error('Error fetching leaderboard data:', error);
@@ -156,7 +155,6 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
   // Fetch personal stats after leaderboard data is loaded initially or when personal sport filter changes
   useEffect(() => {
     if (leaderboardData && !leaderboardDataInitialized) {
-      console.log('📊 Leaderboard data available initially, fetching current user stats...');
       setLeaderboardDataInitialized(true);
       fetchCurrentUserStats();
     }
@@ -165,7 +163,6 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
   // Fetch personal stats when personal sport filter changes (but not when global filter changes)
   useEffect(() => {
     if (leaderboardDataInitialized) {
-      console.log('🔄 Personal sport filter changed to:', selectedSportPersonal);
       fetchCurrentUserStats();
     }
   }, [selectedSportPersonal]);
@@ -173,28 +170,14 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
   const fetchCurrentUserStats = async () => {
     try {
       setPersonalStatsLoading(true);
-      console.log('🔍 Fetching current user stats...', 'sport:', selectedSportPersonal);
-      const url = selectedSportPersonal === 'ALL' 
-        ? '/api/stats/current-user' 
+      const url = selectedSportPersonal === 'ALL'
+        ? '/api/stats/current-user'
         : `/api/stats/current-user?sportType=${selectedSportPersonal}`;
       const response = await fetch(url);
-      console.log('📊 Current user API response status:', response.status);
-      
+
       if (response.ok) {
-        const data = await response.json();
-        console.log('✅ Individual user stats:', data);
-        
-        // Use ranking from API (already calculated with sport filter if applicable)
-        // Calculate average points if not provided
-        const averagePoints = data.averagePoints ?? (data.totalPredictions > 0 ? data.totalPoints / data.totalPredictions : 0);
-        
-        const statsData = {
-          ...data,
-          averagePoints
-        };
-        
-        console.log('📈 Setting current user stats:', statsData);
-        setCurrentUserStats(statsData);
+        // Ranking and averagePoints come from the API, already sport-filtered.
+        setCurrentUserStats(await response.json());
       } else {
         console.error('❌ Current user API error:', response.status, response.statusText);
         const errorText = await response.text();
@@ -430,10 +413,10 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                     <span className='p-3 bg-accent-500 dark:bg-accent-dark-600 rounded-full shadow-lg mr-2 flex items-center justify-center'>
                       <ChartBarIcon className="h-6 w-6 text-white" />
                     </span>
-                    <span className="text-xl md:text-2xl lg:text-3xl text-gray-800 dark:text-gray-100">{Number(currentUserStats.averagePoints).toFixed(3)}</span>
+                    <span className="text-xl md:text-2xl lg:text-3xl text-gray-800 dark:text-gray-100">{truncateTo3Decimals(currentUserStats.averagePoints)}</span>
                   </div>
                   <div className="text-base text-gray-800 dark:text-gray-200">{t('stats.avgPointsGame')}</div>
-                  <div className="text-xs text-gray-500 dark:text-gray-400">{t('stats.basedOnGames', { count: currentUserStats.totalPredictions })}</div>
+                  <div className="text-xs text-gray-500 dark:text-gray-400">{t('stats.basedOnGames', { count: currentUserStats.totalFinishedGames })}</div>
                 </>
               )}
             </div>
