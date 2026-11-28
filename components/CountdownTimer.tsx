@@ -97,7 +97,7 @@ const CountdownTimer = memo(({ nextGameDate, className = '', onCountdownComplete
         {timeUnits.map((unit, index) => (
           <div
             key={unit.label}
-            className="relative bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(58,58,58)] dark:to-[rgb(56,56,56)] rounded-xl p-3 md:p-4 border-2 border-gray-300 dark:border-gray-600 shadow-lg dark:shadow-dark-modern-lg transition-all duration-300 hover:shadow-xl dark:hover:shadow-dark-xl hover:border-gray-400 dark:hover:border-gray-600"
+            className="relative bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(58,58,58)] dark:to-[rgb(56,56,56)] rounded-xl p-3 md:p-4 border-2 border-gray-300 dark:border-gray-600 shadow-lg dark:shadow-dark-modern-lg"
           >
             {/* Number */}
             <div className="text-center">

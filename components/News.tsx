@@ -156,7 +156,7 @@ export default function News() {
           {items.map((item, index) => (
             <div
               key={`${item.date}-${index}`}
-              className="relative bg-white dark:bg-[rgb(58,58,58)] rounded-xl border-2 border-gray-300 dark:border-gray-600 shadow-lg dark:shadow-dark-modern-lg overflow-hidden transition-all duration-300 hover:shadow-xl dark:hover:shadow-dark-xl hover:border-gray-400 dark:hover:border-gray-600"
+              className="relative bg-white dark:bg-[rgb(58,58,58)] rounded-xl border-2 border-gray-300 dark:border-gray-600 shadow-lg dark:shadow-dark-modern-lg overflow-hidden"
             >
               {/* Header Section - Date & Competition (similar to GameCard) */}
               <div className="flex items-center gap-2 px-3 md:px-4 pt-3 md:pt-4 pb-2.5 md:pb-3 bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-accent-dark-500">
