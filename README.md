@@ -184,11 +184,9 @@ npm start
 
 ### Database Management
 ```bash
-# Create backup
-./scripts/backup-database.sh
-
-# Restore from backup
-./scripts/restore-database.sh
+# Backups run nightly on the server (pg_dump + Google Drive copy),
+# outside this repo. Manual dump of a local DB:
+pg_dump -h 127.0.0.1 -U postgres -d <db_name> | gzip > backup.sql.gz
 
 # Reset database (Caution: This deletes all data)
 npx prisma migrate reset

@@ -69,9 +69,6 @@ pids
 *.sqlite
 *.sqlite3
 
-# Docker
-.dockerignore
-
 # Backup files
 *.backup
 *.sql.gz
