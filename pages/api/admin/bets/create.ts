@@ -163,7 +163,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // If game is already FINISHED, calculate points immediately
     if (bet.game.status === 'FINISHED' && bet.game.homeScore !== null && bet.game.awayScore !== null) {
-      const { calculateBetPoints, getScoringSystemForSport } = await import('../../lib/scoring-systems');
+      const { calculateBetPoints, getScoringSystemForSport } = await import('@lib/scoring-systems');
       const scoringSystem = getScoringSystemForSport(bet.game.competition.sportType || 'FOOTBALL');
       
       const points = calculateBetPoints(
