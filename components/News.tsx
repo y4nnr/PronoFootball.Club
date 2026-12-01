@@ -106,7 +106,7 @@ export default function News() {
           {!showSkeleton && !error && items && items.length > 0 && (
             <Link
               href="/news"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 md:px-4 md:py-2 bg-primary-600 dark:bg-transparent border-2 border-transparent dark:border-accent-dark-500 hover:bg-primary-700 dark:hover:bg-accent-dark-500/10 text-white text-sm font-medium rounded-lg transition-all duration-200 shadow-md hover:shadow-lg"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 md:px-4 md:py-2 bg-primary-600 dark:bg-transparent border-2 border-transparent dark:border-accent-dark-500 hover:bg-primary-700 dark:hover:bg-accent-dark-500/10 text-white text-sm font-medium rounded-lg transition-all duration-200 shadow-md hover:shadow-lg transform hover:scale-105"
             >
               Voir plus
               <ArrowRightIcon className="h-4 w-4" />
