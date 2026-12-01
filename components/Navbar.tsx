@@ -450,11 +450,11 @@ export default function Navbar() {
             {/* Right: User Profile Picture - Half on banner, half below */}
             {/* When scrolled (minimized), matches logo size and vertical position for symmetry */}
             {/* Reserve space for profile picture to prevent menu shift on load */}
-            <div 
-              className={`relative h-16 tablet:h-20 xl:h-24 flex items-end overflow-visible flex-shrink-0 ${
+            <div
+              className={`relative h-16 tablet:h-20 xl:h-24 flex items-center overflow-visible flex-shrink-0 ${
                 isClient && (profilePictureUrl || session?.user) ? '' : 'invisible'
               } w-20 tablet:w-28 lg:w-[140px]`}
-              style={{ 
+              style={{
                 // Reserve space even when not loaded to prevent layout shift
                 minWidth: '80px' // Minimum width on mobile
               }}
@@ -463,37 +463,21 @@ export default function Navbar() {
               {isClient && (profilePictureUrl || session?.user) && (
                 <button
                   onClick={() => setProfileOpen(v => !v)}
-                  className={`relative z-10 group self-end ${
-                    isMobile
-                      ? 'mb-2' // Mobile: always minimized position (same for all pages)
-                      : 'mb-2' // Base margin, will be overridden by inline style
-                  }`}
+                  className="relative z-10 group"
                   aria-label="Open profile menu"
-                  style={{ 
-                    // On mobile: always minimized, no animation
-                    // On desktop: animate based on scroll
-                    transform: isMobile 
-                      ? `scale(${profileScale})` // Mobile: always minimized
-                      : `scale(${profileScale})`, // Desktop: always minimized (no animation)
-                    transformOrigin: 'center bottom', // Always scale from bottom to prevent jumping
-                    // No transition on mobile or desktop (always minimized)
+                  style={{
+                    // Always minimized (no animation); scale from center so the
+                    // visual center stays on the navbar's vertical center line
+                    // (matches logo and nav items, aligned via items-center).
+                    transform: `scale(${profileScale})`,
+                    transformOrigin: 'center',
                     transition: 'none',
-                    // Optimize for smooth animation (desktop only)
                     willChange: isMobile ? 'auto' : 'transform',
-                    // Force hardware acceleration for ultra-smooth animation (desktop only)
                     backfaceVisibility: 'hidden',
                     WebkitBackfaceVisibility: 'hidden',
-                    // Additional smooth rendering properties
                     WebkitFontSmoothing: 'antialiased',
                     MozOsxFontSmoothing: 'grayscale',
-                    // Ensure smooth sub-pixel rendering
-                    imageRendering: 'auto',
-                    // Fix vertical alignment: use smaller margin for resolutions below 1280px
-                    marginBottom: isMobile 
-                      ? '0.5rem' // mb-2
-                      : (windowWidth === null || windowWidth < 1280)
-                        ? '0.5rem' // mb-2 for resolutions below 1280px (default to smaller if width not yet known)
-                        : '0.75rem' // mb-3 for 1280px and above
+                    imageRendering: 'auto'
                   }}
                 >
                   {/* Profile Picture - Full size, scaled down when scrolled to match logo */}
