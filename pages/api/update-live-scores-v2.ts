@@ -144,7 +144,7 @@ export default async function handler(
             });
             const data = await resp.json();
             const fixtures = Array.isArray(data?.response) ? data.response : [];
-            const { normalizeTeamName, tokenizeTeamName } = await import('../../lib/live-score-mode');
+            const { pickBestFixture } = await import('../../lib/live-score-mode');
 
             // Load today's UPCOMING/LIVE games with team info (dayStart/dayEnd from outer scope).
             const todayGames = await prisma.game.findMany({
@@ -159,39 +159,25 @@ export default async function handler(
                 awayTeam: { select: { id: true, name: true } },
               },
             });
-            // Fuzzy-match our games to API fixtures with THREE safety guards:
-            //  (1) three tiers: exact normalized > substring > shared ≥3-char token
-            //      (needed for the "Bayern Munich" vs "Bayern München" / "Slavia Prague" vs
-            //      "Slavia Praha" / "Sabah FK" vs "Sabah FA" cases where one letter differs
-            //      and neither substring works);
-            //  (2) require BOTH home AND away teams to match (never trust a one-sided match);
-            //  (3) ensure the assigned externalId is unique across today's games — if two of our
-            //      games would end up pointing to the same API fixture, bail on both to avoid
-            //      silently writing the wrong externalId (the yesterday-Bodø bug class).
-            const scoreMatch = (dbName: string, apiName: string): number => {
-              const d = normalizeTeamName(dbName);
-              const a = normalizeTeamName(apiName);
-              if (!d || !a) return 0;
-              if (d === a) return 3;                                // exact normalized
-              if (d.includes(a) || a.includes(d)) return 2;         // substring
-              const dTok = new Set(tokenizeTeamName(dbName));
-              for (const t of tokenizeTeamName(apiName)) if (dTok.has(t)) return 1; // shared token
-              return 0;
-            };
+            // Match each of our games to one API fixture with these safety guards (see
+            // lib/live-score-mode.ts → pickBestFixture):
+            //   (1) reject youth/reserve/women fixtures (2026-12-08 Bayern/Slavia U19 bug);
+            //   (2) reject fixtures whose kickoff is >120 min from ours;
+            //   (3) require BOTH home AND away to match on the 3-tier name score;
+            //   (4) on a tie (same score AND same kickoff delta), match nothing;
+            // and we still apply here:
+            //   (5) cross-game collision — if two of our games best-matched to the same
+            //       fixture, drop both (the Bodø bug class).
             const proposals: Array<{ gameId: string; fixtureId: string; score: number; label: string }> = [];
             for (const g of todayGames) {
-              let best: { fx: any; score: number } | null = null;
-              for (const f of fixtures) {
-                const homeScore = scoreMatch(g.homeTeam.name, f?.teams?.home?.name ?? '');
-                const awayScore = scoreMatch(g.awayTeam.name, f?.teams?.away?.name ?? '');
-                if (homeScore === 0 || awayScore === 0) continue; // both must match
-                const total = homeScore + awayScore;
-                if (!best || total > best.score) best = { fx: f, score: total };
-              }
+              const best = pickBestFixture(
+                { date: g.date, homeTeam: g.homeTeam.name, awayTeam: g.awayTeam.name },
+                fixtures
+              );
               if (best) {
                 proposals.push({
                   gameId: g.id,
-                  fixtureId: String(best.fx.fixture.id),
+                  fixtureId: best.fixtureId,
                   score: best.score,
                   label: `${g.homeTeam.name} vs ${g.awayTeam.name}`,
                 });
@@ -199,7 +185,7 @@ export default async function handler(
                 console.log(`[FINAL_ONLY] Pre-matchday sync: no API match for ${g.homeTeam.name} vs ${g.awayTeam.name}`);
               }
             }
-            // Guard (3): detect fixture-id collisions and reject them all.
+            // Guard (5): detect fixture-id collisions and reject them all.
             const fixtureCounts = new Map<string, number>();
             proposals.forEach(p => fixtureCounts.set(p.fixtureId, (fixtureCounts.get(p.fixtureId) ?? 0) + 1));
             let matched = 0;

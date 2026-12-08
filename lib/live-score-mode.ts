@@ -32,6 +32,135 @@ export function tokenizeTeamName(s: string): string[] {
 }
 
 /**
+ * Three-tier similarity score between one of our team names and an API team name:
+ *   3 — exact match after normalization
+ *   2 — one is a substring of the other after normalization
+ *   1 — share at least one ≥3-char token (handles "Bayern Munich" vs "Bayern München",
+ *       "Slavia Prague" vs "Slavia Praha", "Sabah FK" vs "Sabah FA")
+ *   0 — no overlap
+ */
+export function scoreTeamMatch(dbName: string, apiName: string): number {
+  const d = normalizeTeamName(dbName);
+  const a = normalizeTeamName(apiName);
+  if (!d || !a) return 0;
+  if (d === a) return 3;
+  if (d.includes(a) || a.includes(d)) return 2;
+  const dTok = new Set(tokenizeTeamName(dbName));
+  for (const t of tokenizeTeamName(apiName)) if (dTok.has(t)) return 1;
+  return 0;
+}
+
+/**
+ * Reject fixtures that cannot plausibly be our senior-first-team match, regardless of
+ * how well the names score. Youth, reserve and women's teams can share almost every
+ * token with the senior side ("Bayern München U19" vs "Bayern Munich") and will tie
+ * or beat the right fixture on name alone. See the 2026-12-08 Bayern/Slavia Praha
+ * incident where fixture 1637401 (UEFA Youth League, 15:00 UTC) was picked over
+ * 1635633 (UEFA Champions League, 20:00 UTC).
+ *
+ * The check runs on the raw API strings (before `normalizeTeamName` strips non-alnum
+ * characters) so the U-level markers, " II"/" B" suffixes and "(W)" tags are visible.
+ */
+export function isYouthReserveOrWomenFixture(fixture: {
+  teams?: { home?: { name?: string } | null; away?: { name?: string } | null } | null;
+  league?: { name?: string } | null;
+}): boolean {
+  const homeName = fixture?.teams?.home?.name ?? '';
+  const awayName = fixture?.teams?.away?.name ?? '';
+  const leagueName = fixture?.league?.name ?? '';
+
+  // Youth age-group markers: U17, U18, U19, U20, U21, U23, U-19, "Sub 20", etc.
+  // Reserve markers: trailing " II" or " B" (word-boundary end).
+  // Women markers: "Women", "Féminin(e)", "Femenino", or trailing " W" / " (W)".
+  const teamLooksExcluded = (n: string): boolean =>
+    /\bU-?(1[6-9]|2[0-3])\b/i.test(n) ||
+    /\bSub-?\d{2}\b/i.test(n) ||
+    /\s(II|B)$/.test(n) ||
+    /\b(women|wom|femenin[eo]?|femenino|femminile|damen)\b/i.test(n) ||
+    /\s(?:\(W\)|W)$/.test(n) ||
+    /\breserves?\b/i.test(n) ||
+    /\bacademy\b/i.test(n);
+
+  const leagueLooksExcluded = (n: string): boolean =>
+    /\byouth\b/i.test(n) ||
+    /\bU-?(1[6-9]|2[0-3])\b/i.test(n) ||
+    /\b(women|femenin[eo]?|femenino|femminile|damen)\b/i.test(n) ||
+    /\breserves?\b/i.test(n) ||
+    /\bacademy\b/i.test(n);
+
+  return teamLooksExcluded(homeName) || teamLooksExcluded(awayName) || leagueLooksExcluded(leagueName);
+}
+
+export type ApiFixtureLike = {
+  fixture: { id: number | string; date: string };
+  league?: { id?: number; name?: string } | null;
+  teams: {
+    home: { name: string } | null;
+    away: { name: string } | null;
+  };
+};
+
+export type FixturePick = {
+  fixtureId: string;
+  score: number;
+  deltaMinutes: number;
+};
+
+/**
+ * Pick the API fixture that best matches our game, or `null` when nothing passes
+ * every guard — better unmatched than wrong (the 2026-12-08 Bayern/Slavia bug: an
+ * unmatched game is caught on the next retry or by an admin, a wrong match marks
+ * the game FINISHED with a bogus score and settles 9 bets.)
+ *
+ * Guards applied, in order:
+ *  (1) drop youth / reserve / women fixtures (team or league name flags it);
+ *  (2) drop fixtures whose kickoff differs from ours by > `maxDeltaMinutes` (default 120);
+ *  (3) both home AND away teams must score > 0 against ours;
+ *  (4) rank by (score DESC, |Δkickoff| ASC); if the top two tie on BOTH, return null.
+ *
+ * The caller still enforces the "no two of our games point to the same fixture" cross-game
+ * collision guard — this helper only looks at one of our games at a time.
+ */
+export function pickBestFixture(
+  game: { date: Date; homeTeam: string; awayTeam: string },
+  fixtures: ReadonlyArray<ApiFixtureLike | null | undefined>,
+  opts?: { maxDeltaMinutes?: number }
+): FixturePick | null {
+  const maxDelta = opts?.maxDeltaMinutes ?? 120;
+  const gameMs = game.date.getTime();
+
+  const candidates: Array<{ fx: ApiFixtureLike; score: number; deltaMinutes: number }> = [];
+  for (const f of fixtures) {
+    if (!f || !f.fixture || !f.teams) continue;
+    if (isYouthReserveOrWomenFixture(f)) continue;
+
+    const fxMs = new Date(f.fixture.date).getTime();
+    if (!Number.isFinite(fxMs)) continue;
+    const deltaMinutes = Math.abs(fxMs - gameMs) / 60_000;
+    if (deltaMinutes > maxDelta) continue;
+
+    const homeScore = scoreTeamMatch(game.homeTeam, f.teams.home?.name ?? '');
+    const awayScore = scoreTeamMatch(game.awayTeam, f.teams.away?.name ?? '');
+    if (homeScore === 0 || awayScore === 0) continue;
+
+    candidates.push({ fx: f, score: homeScore + awayScore, deltaMinutes });
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score || a.deltaMinutes - b.deltaMinutes);
+  const best = candidates[0];
+  const runner = candidates[1];
+  if (runner && runner.score === best.score && runner.deltaMinutes === best.deltaMinutes) {
+    return null;
+  }
+  return {
+    fixtureId: String(best.fx.fixture.id),
+    score: best.score,
+    deltaMinutes: best.deltaMinutes,
+  };
+}
+
+/**
  * Live-score polling mode.
  *
  *   LIVE        — poll every 20s (as fast as the cron fires). Updates scores, elapsed minute,
