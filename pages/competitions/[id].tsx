@@ -3,6 +3,7 @@ import { getSession } from 'next-auth/react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
 import { prisma } from '../../lib/prisma';
+import { shortenAvatarsInPayload } from '../../lib/avatar';
 import { TrophyIcon, CalendarIcon, UsersIcon, ChartBarIcon, BookOpenIcon, ScaleIcon, ChevronDownIcon, ChevronUpIcon } from '@heroicons/react/24/outline';
 import Link from 'next/link';
 import { useState, useEffect } from 'react';
@@ -2266,7 +2267,7 @@ export const getServerSideProps: GetServerSideProps = async (context) => {
     console.log(`[PERF] Participants: ${competitionStats.length}, Games: ${games.length}, Games needing bets: ${gamesNeedingBets.length}, Bets loaded: ${totalBetsLoaded}, Total user bets: ${allUserBets.length}`);
 
     return {
-      props: {
+      props: shortenAvatarsInPayload({
         ...(await serverSideTranslations('fr', ['common'])),
         competition: JSON.parse(JSON.stringify(competition)),
         competitionStats: JSON.parse(JSON.stringify(competitionStats)),
@@ -2278,7 +2279,7 @@ export const getServerSideProps: GetServerSideProps = async (context) => {
         ...(tieBreakerLastPlace && { tieBreakerLastPlace: JSON.parse(JSON.stringify(tieBreakerLastPlace)) }),
         ...(finalWinnerPicks && { finalWinnerPicks: JSON.parse(JSON.stringify(finalWinnerPicks)) }),
         ...(podiumPayout && { podiumPayout: JSON.parse(JSON.stringify(podiumPayout)) }),
-      },
+      }),
     };
   } catch (error) {
     console.error('Error fetching competition details:', error);

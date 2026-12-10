@@ -56,8 +56,14 @@ export default function Navbar() {
   useEffect(() => {
     setIsClient(true);
     
-    // First, try to load from localStorage (fastest, prevents blinking)
-    const cached = localStorage.getItem('profilePictureUrl');
+    // First, try to load from localStorage (fastest, prevents blinking).
+    // Drop stale `data:` entries left behind by older builds — those were
+    // multi-hundred-KB blobs; sessions now serve short /api/avatar URLs.
+    let cached = localStorage.getItem('profilePictureUrl');
+    if (cached && cached.startsWith('data:')) {
+      localStorage.removeItem('profilePictureUrl');
+      cached = null;
+    }
     if (cached) {
       setProfilePictureUrl(cached);
       // Preload the cached image using native Image constructor

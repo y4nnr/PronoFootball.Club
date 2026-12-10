@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '../../auth/[...nextauth]';
 import { prisma } from '../../../../lib/prisma';
+import { shortenAvatarUrl } from '../../../../lib/avatar';
 
 // Placeholder team names – games with these teams are hidden from "Performance des 10 Derniers Matchs".
 const PLACEHOLDER_TEAM_NAMES = ['xxxx', 'xxx2', 'xxxx2'];
@@ -62,7 +63,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           select: {
             id: true,
             name: true,
-            profilePictureUrl: true
+            profilePictureUrl: true,
+            updatedAt: true,
           }
         }
       }
@@ -165,7 +167,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return {
         userId: user.id,
         userName: user.name,
-        profilePictureUrl: user.profilePictureUrl,
+        profilePictureUrl: shortenAvatarUrl(user.profilePictureUrl, user.id, user.updatedAt),
         lastGamesPerformance
       };
     });

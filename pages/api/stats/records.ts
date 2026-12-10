@@ -8,6 +8,7 @@ import {
   computeRecords,
   type RecordsOutput,
 } from '../../../lib/records';
+import { shortenAvatarUrl } from '../../../lib/avatar';
 
 const PLACEHOLDER_TEAM_NAMES = ['xxxx', 'xxx2', 'xxxx2'];
 
@@ -104,12 +105,20 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     extendedBets.forEach(b => userIdSet.add(b.userId));
     extendedCompetitionUsers.forEach(cu => userIdSet.add(cu.userId));
     const userIds = Array.from(userIdSet);
-    const users = userIds.length > 0
+    const usersRaw = userIds.length > 0
       ? await prisma.user.findMany({
           where: { id: { in: userIds } },
-          select: { id: true, name: true, profilePictureUrl: true },
+          select: { id: true, name: true, profilePictureUrl: true, updatedAt: true },
         })
       : [];
+    // Shorten profile-picture URLs here so the records payload never carries
+    // the raw data: bytes — every record row below just references the same
+    // User row by id, so one pass over `users` is enough.
+    const users = usersRaw.map(u => ({
+      id: u.id,
+      name: u.name,
+      profilePictureUrl: shortenAvatarUrl(u.profilePictureUrl, u.id, u.updatedAt),
+    }));
 
     // Shape extended-scope arrays.
     const extendedGamesInput = extendedGames.map(g => ({

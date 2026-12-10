@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '../../auth/[...nextauth]';
 import { prisma } from '../../../../lib/prisma';
+import { shortenAvatarUrl } from '../../../../lib/avatar';
 
 const PLACEHOLDER_TEAM_NAMES = ['xxxx', 'xxx2', 'xxxx2'];
 
@@ -54,14 +55,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const competitionUsers = await prisma.competitionUser.findMany({
       where: { competitionId },
       include: {
-        user: { select: { id: true, name: true, profilePictureUrl: true } },
+        user: { select: { id: true, name: true, profilePictureUrl: true, updatedAt: true } },
       },
     });
 
     const userMap = new Map(
       competitionUsers.map(cu => [
         cu.userId,
-        { name: cu.user.name, profilePictureUrl: cu.user.profilePictureUrl },
+        {
+          name: cu.user.name,
+          profilePictureUrl: shortenAvatarUrl(cu.user.profilePictureUrl, cu.user.id, cu.user.updatedAt),
+        },
       ])
     );
     const userIds = Array.from(userMap.keys());

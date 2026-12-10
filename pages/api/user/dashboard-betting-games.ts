@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from "next";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { prisma } from "../../../lib/prisma";
+import { shortenAvatarsInPayload } from "../../../lib/avatar";
 
 interface BettingGame {
   id: string;
@@ -376,11 +377,11 @@ date: {
       console.log('  - Status filter: UPCOMING only');
     }
     
-    return res.status(200).json({
+    return res.status(200).json(shortenAvatarsInPayload({
       games: bettingGames,
       hasMore,
       total: totalCount
-    });
+    }));
   } catch (error) {
     console.error('Dashboard betting games API error:', error);
     console.error('Error details:', {

@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import log from '../../../../lib/logger';
+import { shortenAvatarsInPayload } from '../../../../lib/avatar';
 
 // Function to generate a temporary password
 function generateTemporaryPassword() {
@@ -91,7 +92,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
       
       log.info('Successfully fetched users', { count: users.length });
-      return res.status(200).json(users);
+      // Shorten data: URLs so the admin users list doesn't ship ~1.2 MB of
+      // inlined base64. Round-trip safe: the PUT/POST handlers below treat
+      // /api/avatar/... as "no change" and never overwrite the DB.
+      return res.status(200).json(shortenAvatarsInPayload(users));
     } catch (error) {
       log.error('Error fetching users', error, { 
         code: (error as any)?.code,
@@ -116,6 +120,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(400).json({ error: 'Name and email are required' });
     }
 
+    // Never persist the /api/avatar/... short URL that a GET returned —
+    // treat it as "no picture" on create (user truly had no DB value yet).
+    const picForCreate =
+      typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('/api/avatar/')
+        ? null
+        : profilePictureUrl;
+
     try {
       let hashedPassword: string;
       let needsPasswordChange = false;
@@ -130,7 +141,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         hashedPassword = await bcrypt.hash(temporaryPassword, 10);
         needsPasswordChange = true;
       }
-      
+
       // Try to create with needsPasswordChange, fallback if field doesn't exist
       let user;
       try {
@@ -140,7 +151,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             email,
             hashedPassword,
             role,
-            profilePictureUrl,
+            profilePictureUrl: picForCreate,
             needsPasswordChange,
           },
         });
@@ -153,7 +164,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               email,
               hashedPassword,
               role,
-              profilePictureUrl,
+              profilePictureUrl: picForCreate,
             },
           });
         } else {
@@ -204,8 +215,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(400).json({ error: 'Name and email are required' });
     }
     try {
-      const data: Record<string, unknown> = { name, email, role, profilePictureUrl };
-      
+      const data: Record<string, unknown> = { name, email, role };
+      // A /api/avatar/... URL coming back in the body means the client echoed
+      // the short proxy URL (GET now returns these); don't overwrite the DB
+      // picture with it. Any other value — data: URL, http(s) URL, null or
+      // empty string — is persisted as-is.
+      if (typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('/api/avatar/')) {
+        // leave existing picture alone
+      } else {
+        data.profilePictureUrl = profilePictureUrl;
+      }
+
       // Update isActive if provided
       if (typeof isActive === 'boolean') {
         data.isActive = isActive;

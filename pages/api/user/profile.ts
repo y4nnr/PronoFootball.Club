@@ -29,6 +29,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         return res.status(404).json({ error: 'User not found' });
       }
 
+      // Intentionally returns the raw profilePictureUrl here: this endpoint
+      // is "my own profile" so the client needs the actual URL for the edit
+      // form to round-trip (unchanged pictures are echoed back on save).
+      // Payload is one user, scope-limited to the owner — the perf savings
+      // from shortening wouldn't buy much, and round-tripping a short URL
+      // would overwrite the real URL in the DB.
       return res.status(200).json(user);
     } catch (error) {
       console.error('Error fetching user profile:', error);
@@ -56,18 +62,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         return res.status(400).json({ error: 'Email is already taken' });
       }
 
-      // Prepare update data
+      // Prepare update data. A `/api/avatar/<id>` URL coming in means the
+      // client echoed back the short proxy URL instead of the real picture
+      // (can happen if a page uses the shortened form elsewhere) — don't
+      // overwrite the DB with the proxy path.
       const updateData: Record<string, unknown> = {
         name,
         email,
-        profilePictureUrl: profilePictureUrl || null
       };
+      if (typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('/api/avatar/')) {
+        // skip — leave the DB value alone
+      } else {
+        updateData.profilePictureUrl = profilePictureUrl || null;
+      }
 
       // Only update password if provided and not empty
       if (password && password.trim() !== '') {
         // Check if password is already a bcrypt hash
         const isBcryptHash = /^\$2[aby]\$/.test(password);
-        
+
         if (!isBcryptHash) {
           // Hash the new password
           updateData.hashedPassword = await bcrypt.hash(password, 12);

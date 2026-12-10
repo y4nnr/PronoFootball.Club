@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getServerSession } from 'next-auth';
 import { authOptions } from './auth/[...nextauth]';
 import { prisma } from '../../lib/prisma';
+import { shortenAvatarsInPayload } from '../../lib/avatar';
 
 interface Game {
   id: string;
@@ -110,7 +111,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const rankings = Array.from(userPoints.values())
       .sort((a, b) => b.totalPoints - a.totalPoints);
 
-    return res.status(200).json(rankings);
+    return res.status(200).json(shortenAvatarsInPayload(rankings));
   } catch (error) {
     console.error('Error fetching rankings:', error);
     return res.status(500).json({ error: 'Failed to fetch rankings' });

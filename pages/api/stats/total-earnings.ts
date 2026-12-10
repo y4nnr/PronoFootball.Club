@@ -4,6 +4,7 @@ import { authOptions } from '../auth/[...nextauth]';
 import { prisma } from '../../../lib/prisma';
 import { computeFinalStandings } from '../../../lib/competition-completion';
 import { computeDistribution } from '../../../lib/cagnotte-rounded';
+import { shortenAvatarUrl } from '../../../lib/avatar';
 
 type Row = {
   userId: string;
@@ -45,7 +46,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse<
     // Pull every non-admin user up front so we can attach profile pictures + names cleanly.
     const users = await prisma.user.findMany({
       where: { role: { not: 'admin' } },
-      select: { id: true, name: true, profilePictureUrl: true },
+      select: { id: true, name: true, profilePictureUrl: true, updatedAt: true },
     });
     const userMap = new Map(users.map(u => [u.id, u]));
 
@@ -58,7 +59,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse<
         row = {
           userId,
           userName: u.name,
-          profilePictureUrl: u.profilePictureUrl ?? null,
+          profilePictureUrl: shortenAvatarUrl(u.profilePictureUrl, u.id, u.updatedAt),
           competitions: 0,
           wins: 0,
           seconds: 0,

@@ -4,6 +4,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "../../../lib/prisma";
 import log from "../../../lib/logger";
+import { shortenAvatarUrl } from "../../../lib/avatar";
 
 declare module "next-auth" {
   interface Session {
@@ -144,14 +145,17 @@ export const authOptions: NextAuthOptions = {
         session.user.id = token.id as string;
         session.user.role = token.role as string;
         session.user.image = null;
-        // Always fetch profilePictureUrl from DB to avoid storing long URLs in cookies
+        // Always fetch profilePictureUrl from DB to avoid storing long URLs in
+        // cookies, and return a SHORT /api/avatar/<id>?v=<updatedAt> URL so
+        // the (large) data: bytes never travel in the session payload either.
         try {
+          const userId = token.id as string;
           const user = await prisma.user.findUnique({
-            where: { id: token.id as string },
-            select: { profilePictureUrl: true, email: true }
+            where: { id: userId },
+            select: { profilePictureUrl: true, email: true, updatedAt: true }
           });
-          log.debug('Fetched profile picture in session callback', { userId: token.id, hasProfilePicture: !!user?.profilePictureUrl });
-          session.user.profilePictureUrl = user?.profilePictureUrl || null;
+          log.debug('Fetched profile picture in session callback', { userId, hasProfilePicture: !!user?.profilePictureUrl });
+          session.user.profilePictureUrl = shortenAvatarUrl(user?.profilePictureUrl ?? null, userId, user?.updatedAt);
         } catch (error) {
           log.error('Error fetching profile picture in session callback', error, { userId: token.id });
           session.user.profilePictureUrl = null;

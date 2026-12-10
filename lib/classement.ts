@@ -1,4 +1,5 @@
 import { prisma } from './prisma';
+import { shortenAvatarUrl } from './avatar';
 
 const PLACEHOLDER_TEAM_NAMES = ['xxxx', 'xxx2', 'xxxx2'];
 
@@ -40,7 +41,7 @@ export async function computeStandingsAtDate(
 
   const competitionUsers = await prisma.competitionUser.findMany({
     where: { competitionId },
-    include: { user: { select: { id: true, name: true, profilePictureUrl: true } } },
+    include: { user: { select: { id: true, name: true, profilePictureUrl: true, updatedAt: true } } },
   });
   if (competitionUsers.length === 0) return [];
 
@@ -110,7 +111,7 @@ export async function computeStandingsAtDate(
       return {
         userId: cu.userId,
         userName: cu.user.name,
-        profilePictureUrl: cu.user.profilePictureUrl ?? null,
+        profilePictureUrl: shortenAvatarUrl(cu.user.profilePictureUrl, cu.user.id, cu.user.updatedAt),
         totalPoints: s.totalPoints,
         exactScores: s.exactScores,
         shooters: totalGames - s.betCount,

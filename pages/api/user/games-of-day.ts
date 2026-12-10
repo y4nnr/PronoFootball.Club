@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '../auth/[...nextauth]';
 import { prisma } from '../../../lib/prisma';
+import { shortenAvatarsInPayload } from '../../../lib/avatar';
 
 interface BettingGame {
   id: string;
@@ -246,7 +247,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse<
     // Disable caching for "Matchs du jour" to show live score updates in real-time
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     
-    return res.status(200).json(formattedGames);
+    return res.status(200).json(shortenAvatarsInPayload(formattedGames));
   } catch (error) {
     console.error('Error fetching games of the day:', error);
     console.error('Error details:', {

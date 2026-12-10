@@ -4,6 +4,7 @@ import { authOptions } from '../auth/[...nextauth]';
 import { prisma } from '../../../lib/prisma';
 import { computeFinalStandings } from '../../../lib/competition-completion';
 import { computeDistribution } from '../../../lib/cagnotte-rounded';
+import { shortenAvatarUrl } from '../../../lib/avatar';
 
 type CareerEntry = {
   competitionId: string;
@@ -56,7 +57,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse<
   try {
     const user = await prisma.user.findUnique({
       where: { id: playerId },
-      select: { id: true, name: true, profilePictureUrl: true, role: true, createdAt: true },
+      select: { id: true, name: true, profilePictureUrl: true, role: true, createdAt: true, updatedAt: true },
     });
     if (!user || user.role === 'admin') {
       return res.status(404).json({ error: 'Player not found' });
@@ -185,7 +186,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse<
       user: {
         id: user.id,
         name: user.name,
-        profilePictureUrl: user.profilePictureUrl ?? null,
+        profilePictureUrl: shortenAvatarUrl(user.profilePictureUrl, user.id, user.updatedAt),
         createdAt: user.createdAt.toISOString(),
       },
       career,

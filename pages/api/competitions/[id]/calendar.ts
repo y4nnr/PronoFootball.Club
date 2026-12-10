@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '../../auth/[...nextauth]';
 import { prisma } from '../../../../lib/prisma';
+import { shortenAvatarsInPayload } from '../../../../lib/avatar';
 
 export default async function handler(
   req: NextApiRequest,
@@ -170,11 +171,11 @@ export default async function handler(
     }));
 
     
-    return res.status(200).json({
+    return res.status(200).json(shortenAvatarsInPayload({
       players,
       gameDays,
       playerDayScores
-    });
+    }));
 
   } catch (error) {
     console.error('Error fetching calendar data:', error);

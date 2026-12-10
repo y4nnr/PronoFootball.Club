@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '../../../auth/[...nextauth]';
 import { prisma } from '../../../../../lib/prisma';
+import { shortenAvatarsInPayload } from '../../../../../lib/avatar';
 
 export default async function handler(
   req: NextApiRequest,
@@ -95,10 +96,10 @@ export default async function handler(
         })
       );
 
-      return res.status(200).json({
+      return res.status(200).json(shortenAvatarsInPayload({
         participants: participantsWithStats,
         total: participantsWithStats.length
-      });
+      }));
     } catch (error) {
       console.error('Error fetching participants:', error);
       return res.status(500).json({ 
