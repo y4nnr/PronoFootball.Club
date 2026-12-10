@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import log from '../../../../lib/logger';
-import { shortenAvatarsInPayload } from '../../../../lib/avatar';
+import { shortenAvatarsInPayload, isAcceptableAvatarUploadValue } from '../../../../lib/avatar';
 
 // Function to generate a temporary password
 function generateTemporaryPassword() {
@@ -126,6 +126,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('/api/avatar/')
         ? null
         : profilePictureUrl;
+    // Reject anything outside {null, empty, http(s) URL, allowed-image data:
+    // URL} so an attacker-controlled Content-Type (e.g. image/svg+xml) can
+    // never get stored. The proxy would 404 at read time anyway; refusing
+    // the write surfaces the error up front and keeps the row clean.
+    if (!isAcceptableAvatarUploadValue(picForCreate)) {
+      return res.status(400).json({ error: 'Unsupported profile picture format. Use a JPEG, PNG, WebP, or GIF image.' });
+    }
 
     try {
       let hashedPassword: string;
@@ -218,10 +225,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const data: Record<string, unknown> = { name, email, role };
       // A /api/avatar/... URL coming back in the body means the client echoed
       // the short proxy URL (GET now returns these); don't overwrite the DB
-      // picture with it. Any other value — data: URL, http(s) URL, null or
-      // empty string — is persisted as-is.
+      // picture with it. Any other value gets validated: null / empty /
+      // http(s) URL / allowed-image data: URL all pass; anything else (e.g.
+      // image/svg+xml) is refused up front with 400.
       if (typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('/api/avatar/')) {
         // leave existing picture alone
+      } else if (!isAcceptableAvatarUploadValue(profilePictureUrl)) {
+        return res.status(400).json({ error: 'Unsupported profile picture format. Use a JPEG, PNG, WebP, or GIF image.' });
       } else {
         data.profilePictureUrl = profilePictureUrl;
       }

@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '../auth/[...nextauth]';
 import { prisma } from '@lib/prisma';
 import bcrypt from 'bcryptjs';
+import { isAcceptableAvatarUploadValue } from '@lib/avatar';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const session = await getServerSession(req, res, authOptions);
@@ -73,6 +74,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('/api/avatar/')) {
         // skip — leave the DB value alone
       } else {
+        // Reject anything outside {null, empty, http(s) URL, allowed-image
+        // data: URL} so a crafted `data:image/svg+xml;base64,…` payload —
+        // which `/api/avatar/<id>` would 404 at read time anyway — never
+        // gets stored in the first place.
+        if (!isAcceptableAvatarUploadValue(profilePictureUrl)) {
+          return res.status(400).json({ error: 'Unsupported profile picture format. Use a JPEG, PNG, WebP, or GIF image.' });
+        }
         updateData.profilePictureUrl = profilePictureUrl || null;
       }
 

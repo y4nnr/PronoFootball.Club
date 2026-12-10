@@ -19,6 +19,63 @@
 
 const DATA_URL_PREFIX = 'data:';
 
+/** Raster image types we are willing to serve from `/api/avatar/<id>`. SVG and
+ *  anything else are excluded on purpose: the user controls the Content-Type
+ *  on upload, and an `image/svg+xml` served from our own origin would run its
+ *  own script (stored XSS on this origin). The endpoint 404s on anything else
+ *  and the upload handlers reject anything else, so bad values can never be
+ *  stored and old ones can never be served. */
+export const AVATAR_ALLOWED_IMAGE_TYPES = Object.freeze([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+] as const);
+
+const ALLOWED_SET = new Set<string>(AVATAR_ALLOWED_IMAGE_TYPES);
+
+/** Normalise a data-URL mime-type (lowercase, map `image/jpg` → `image/jpeg`).
+ *  Returns null for anything that isn't a plain, allowed raster image type. */
+export function normalizeAvatarMime(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const lower = raw.trim().toLowerCase();
+  const mime = lower === 'image/jpg' ? 'image/jpeg' : lower;
+  return ALLOWED_SET.has(mime) ? mime : null;
+}
+
+/** Match a base64 data URL and pick out its mime + payload. Non-base64 data:
+ *  URLs (e.g. `data:image/svg+xml,<svg>...`) do NOT match, so they never
+ *  reach the whitelist check. */
+const DATA_URL_RE = /^data:([^;,]+);base64,(.*)$/s;
+
+export interface ParsedAvatarDataUrl {
+  mime: string;         // normalised, from AVATAR_ALLOWED_IMAGE_TYPES
+  base64: string;       // payload after the comma
+}
+
+/** Parse a stored data URL and return the normalised mime + payload when it
+ *  is an allowed raster image. Returns null otherwise — callers treat that
+ *  as "not an avatar we can serve" (404 from the endpoint, rejected at
+ *  upload). */
+export function parseAvatarDataUrl(url: string): ParsedAvatarDataUrl | null {
+  const m = DATA_URL_RE.exec(url);
+  if (!m) return null;
+  const mime = normalizeAvatarMime(m[1]);
+  if (!mime) return null;
+  return { mime, base64: m[2] };
+}
+
+/** True when the supplied string is either empty/null (no picture), an
+ *  external http(s) URL, or an allowed base-64 data URL. Used by upload
+ *  handlers before writing to the DB — anything else is rejected with 400. */
+export function isAcceptableAvatarUploadValue(value: unknown): boolean {
+  if (value == null || value === '') return true;
+  if (typeof value !== 'string') return false;
+  if (/^https?:\/\//.test(value)) return true;
+  if (!value.startsWith(DATA_URL_PREFIX)) return false;
+  return parseAvatarDataUrl(value) !== null;
+}
+
 /** Serialised user-object shape we accept. `updatedAt` is optional — when it
  *  is missing the avatar URL is not versioned (the endpoint still revalidates
  *  via ETag, so stale reads are limited to the 24 h browser cache). */

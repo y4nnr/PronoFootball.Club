@@ -1,4 +1,12 @@
-import { shortenAvatarUrl, avatarUrlFor, shortenAvatarsInPayload } from '../avatar';
+import {
+  shortenAvatarUrl,
+  avatarUrlFor,
+  shortenAvatarsInPayload,
+  normalizeAvatarMime,
+  parseAvatarDataUrl,
+  isAcceptableAvatarUploadValue,
+  AVATAR_ALLOWED_IMAGE_TYPES,
+} from '../avatar';
 
 describe('shortenAvatarUrl', () => {
   it('returns null for null/undefined/empty', () => {
@@ -84,5 +92,86 @@ describe('shortenAvatarsInPayload', () => {
     expect(shortenAvatarsInPayload(42 as unknown as number)).toBe(42);
     expect(shortenAvatarsInPayload({})).toEqual({});
     expect(shortenAvatarsInPayload([])).toEqual([]);
+  });
+});
+
+describe('normalizeAvatarMime', () => {
+  it('accepts the four whitelisted raster types', () => {
+    for (const t of AVATAR_ALLOWED_IMAGE_TYPES) {
+      expect(normalizeAvatarMime(t)).toBe(t);
+      expect(normalizeAvatarMime(t.toUpperCase())).toBe(t); // case-insensitive
+    }
+  });
+
+  it('maps image/jpg → image/jpeg', () => {
+    expect(normalizeAvatarMime('image/jpg')).toBe('image/jpeg');
+    expect(normalizeAvatarMime('IMAGE/JPG')).toBe('image/jpeg');
+  });
+
+  it('rejects everything else (SVG, HTML, bogus)', () => {
+    expect(normalizeAvatarMime('image/svg+xml')).toBeNull();
+    expect(normalizeAvatarMime('text/html')).toBeNull();
+    expect(normalizeAvatarMime('application/javascript')).toBeNull();
+    expect(normalizeAvatarMime('image/bmp')).toBeNull();
+    expect(normalizeAvatarMime('')).toBeNull();
+    expect(normalizeAvatarMime(null)).toBeNull();
+  });
+});
+
+describe('parseAvatarDataUrl', () => {
+  it('parses an allowed base64 data URL', () => {
+    const r = parseAvatarDataUrl('data:image/jpeg;base64,/9j/4AAQSk');
+    expect(r).toEqual({ mime: 'image/jpeg', base64: '/9j/4AAQSk' });
+  });
+
+  it('normalises image/jpg to image/jpeg', () => {
+    expect(parseAvatarDataUrl('data:image/jpg;base64,AAA')).toEqual({ mime: 'image/jpeg', base64: 'AAA' });
+  });
+
+  it('refuses SVG (same-origin script risk)', () => {
+    expect(parseAvatarDataUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBeNull();
+  });
+
+  it('refuses non-base64 data URLs (e.g. raw SVG)', () => {
+    expect(parseAvatarDataUrl('data:image/svg+xml,<svg></svg>')).toBeNull();
+    expect(parseAvatarDataUrl('data:image/png,plain')).toBeNull();
+  });
+
+  it('refuses text/html base64', () => {
+    expect(parseAvatarDataUrl('data:text/html;base64,PGh0bWw+')).toBeNull();
+  });
+});
+
+describe('isAcceptableAvatarUploadValue', () => {
+  it('accepts null, undefined and the empty string (no picture)', () => {
+    expect(isAcceptableAvatarUploadValue(null)).toBe(true);
+    expect(isAcceptableAvatarUploadValue(undefined)).toBe(true);
+    expect(isAcceptableAvatarUploadValue('')).toBe(true);
+  });
+
+  it('accepts external http(s) URLs unchanged', () => {
+    expect(isAcceptableAvatarUploadValue('http://example.com/a.png')).toBe(true);
+    expect(isAcceptableAvatarUploadValue('https://i.pravatar.cc/150?u=x')).toBe(true);
+  });
+
+  it('accepts an allowed base64 data URL', () => {
+    expect(isAcceptableAvatarUploadValue('data:image/jpeg;base64,AAA')).toBe(true);
+    expect(isAcceptableAvatarUploadValue('data:image/png;base64,AAA')).toBe(true);
+    expect(isAcceptableAvatarUploadValue('data:image/webp;base64,AAA')).toBe(true);
+    expect(isAcceptableAvatarUploadValue('data:image/gif;base64,AAA')).toBe(true);
+    expect(isAcceptableAvatarUploadValue('data:image/jpg;base64,AAA')).toBe(true); // normalised
+  });
+
+  it('refuses SVG and other active content', () => {
+    expect(isAcceptableAvatarUploadValue('data:image/svg+xml;base64,AAA')).toBe(false);
+    expect(isAcceptableAvatarUploadValue('data:text/html;base64,AAA')).toBe(false);
+    expect(isAcceptableAvatarUploadValue('data:application/javascript;base64,AAA')).toBe(false);
+  });
+
+  it('refuses non-URLs and non-strings', () => {
+    expect(isAcceptableAvatarUploadValue('just some text')).toBe(false);
+    expect(isAcceptableAvatarUploadValue('javascript:alert(1)')).toBe(false);
+    expect(isAcceptableAvatarUploadValue(123 as unknown as string)).toBe(false);
+    expect(isAcceptableAvatarUploadValue({ profilePictureUrl: 'x' } as unknown as string)).toBe(false);
   });
 });
