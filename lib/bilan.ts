@@ -118,6 +118,7 @@ export interface BigDay extends PersonRef {
   points: number;
   gamesCount: number;           // games the player bet on that day
   competitionName: string;
+  competitionLogo: string | null;
 }
 
 export interface BestDayAverage extends PersonRef {
@@ -126,6 +127,7 @@ export interface BestDayAverage extends PersonRef {
   gamesCount: number;
   average: number;              // points / gamesCount
   competitionName: string;
+  competitionLogo: string | null;
 }
 
 export interface FestivalGame {
@@ -471,6 +473,7 @@ export function computeBilan(input: BilanInput): BilanOutput {
     points: a.points,
     gamesCount: a.gamesCount,
     competitionName: compById.get(a.competitionId)?.name ?? 'Compétition',
+    competitionLogo: compById.get(a.competitionId)?.logo ?? null,
   }));
 
   // -------- Best day average (min 5 games, top 3) ------------------------
@@ -488,6 +491,7 @@ export function computeBilan(input: BilanInput): BilanOutput {
     gamesCount: a.gamesCount,
     average: a.average,
     competitionName: compById.get(a.competitionId)?.name ?? 'Compétition',
+    competitionLogo: compById.get(a.competitionId)?.logo ?? null,
   }));
 
   // -------- Festival de buts (top 2 highest-scoring football games) ------

@@ -173,11 +173,18 @@ export default function BilanOverlay({
 function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOutput; me: PersonalBilan | null; onClose: () => void }) {
   const slides = useMemo(() => buildSlides(data, me), [data, me]);
   const [index, setIndex] = useState(0);
+  // Award slide has a three-phase lifecycle:
+  //   awardRevealed=false                → nominees grid, no scores (State 1)
+  //   awardRevealed=true, animDone=false → 3 s ceremony animation (count-up + promote)
+  //   awardRevealed=true, animDone=true  → final hero view
+  // A right-tap during the animation sets animDone=true (skip to end state) rather
+  // than advancing the slide.
   const [awardRevealed, setAwardRevealed] = useState(false);
+  const [awardAnimDone, setAwardAnimDone] = useState(false);
   const [muted, setMuted] = useState(false);
   const [started, setStarted] = useState(false); // becomes true after "Commencer"
   // The hint pill appears ~2 s after a slide's entrance animation finishes.
-  // Timer restarts on index or awardRevealed change.
+  // Timer restarts on index or award-phase change.
   const [showHint, setShowHint] = useState(false);
   const touchStart = useRef<{ x: number; y: number; t: number } | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -190,15 +197,18 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   // Reset per-slide state when index changes.
   useEffect(() => {
     setAwardRevealed(false);
+    setAwardAnimDone(false);
   }, [index]);
 
-  // Pulsing hint timer.
+  // Pulsing hint timer. Suppress the hint entirely during the ~2.5 s award
+  // reveal animation; only start the 2 s countdown once the ceremony lands.
   useEffect(() => {
     setShowHint(false);
     if (isStart) return; // start slide has its own Commencer button
+    if (isAward && awardRevealed && !awardAnimDone) return;
     const t = window.setTimeout(() => setShowHint(true), 2000);
     return () => window.clearTimeout(t);
-  }, [index, awardRevealed, isStart]);
+  }, [index, awardRevealed, awardAnimDone, isStart, isAward]);
 
   const advance = useCallback(() => setIndex(i => Math.min(i + 1, total - 1)), [total]);
   const back = useCallback(() => setIndex(i => Math.max(i - 1, 0)), []);
@@ -206,9 +216,10 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   const tapRight = useCallback(() => {
     if (isStart) { setStarted(true); advance(); return; }
     if (isAward && !awardRevealed) { setAwardRevealed(true); return; }
+    if (isAward && awardRevealed && !awardAnimDone) { setAwardAnimDone(true); return; }
     if (index < total - 1) advance();
     else onClose();
-  }, [isStart, isAward, awardRevealed, index, total, advance, onClose]);
+  }, [isStart, isAward, awardRevealed, awardAnimDone, index, total, advance, onClose]);
 
   // Keyboard controls.
   useEffect(() => {
@@ -251,6 +262,7 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
 
   const showRevealPill = showHint && isAward && !awardRevealed;
   const showContinuerHint = showHint && !isStart && !(isAward && !awardRevealed);
+  const onAwardAnimDone = useCallback(() => setAwardAnimDone(true), []);
 
   return (
     <>
@@ -314,6 +326,8 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
               slide={slide}
               data={data}
               awardRevealed={awardRevealed}
+              awardAnimDone={awardAnimDone}
+              onAwardAnimDone={onAwardAnimDone}
               year={year}
               onStart={() => { setStarted(true); setIndex(i => (i === 0 ? 1 : i)); }}
             />
@@ -515,7 +529,7 @@ function useMusic({ ceremony, muted, armed }: { ceremony: boolean; muted: boolea
 
 // --- Slide renderer ------------------------------------------------------
 
-function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: Slide; data: BilanOutput; awardRevealed: boolean; year: number; onStart: () => void }) {
+function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimDone, year, onStart }: { slide: Slide; data: BilanOutput; awardRevealed: boolean; awardAnimDone: boolean; onAwardAnimDone: () => void; year: number; onStart: () => void }) {
   switch (slide.kind) {
     case 'intro-start':
       return (
@@ -605,14 +619,17 @@ function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: S
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <SectionTitle>Le plus de points en un jour</SectionTitle>
           <div className="mt-4">
-            <Avatar name={d.userName} url={d.profilePictureUrl} size={140} glow />
+            <Avatar name={d.userName} url={d.profilePictureUrl} size={110} glow />
           </div>
-          <div className="font-black text-5xl sm:text-6xl mt-4">
-            <span className="text-[#34d399]">{d.points}</span> points
-          </div>
-          <div className="mt-3 text-base sm:text-lg opacity-80">
-            {d.userName} · {formatDateFr(d.date)}<br />{d.gamesCount} matchs de {d.competitionName}
-          </div>
+          <div className="mt-3 font-black text-2xl sm:text-3xl">{d.userName}</div>
+          <ValueWithUnit value={d.points.toLocaleString('fr-FR')} unit="points" />
+          <ContextChips
+            chips={[
+              { label: formatDateFr(d.date) },
+              { label: d.competitionName, logo: d.competitionLogo },
+              { label: `en ${d.gamesCount} matchs` },
+            ]}
+          />
         </div>
       );
     }
@@ -621,18 +638,30 @@ function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: S
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <SectionTitle>La meilleure journée</SectionTitle>
-          <div className="text-xs sm:text-sm opacity-70 mt-1 mb-3">le plus de points par match (min. 5 matchs)</div>
-          <Avatar name={one.userName} url={one.profilePictureUrl} size={130} glow />
-          <div className="font-black text-5xl sm:text-6xl mt-4">
-            <span className="text-[#34d399]">{formatFloatFr(one.average)}</span> pt/match
+          <div className="text-xs sm:text-sm opacity-70 mt-1">le plus de points par match (min. 5 matchs)</div>
+          <div className="mt-3">
+            <Avatar name={one.userName} url={one.profilePictureUrl} size={100} glow />
           </div>
-          <div className="mt-2 text-base opacity-80">
-            {one.userName} · {formatDateFr(one.date)}<br />{one.points} points en {one.gamesCount} matchs
-          </div>
+          <div className="mt-3 font-black text-2xl sm:text-3xl">{one.userName}</div>
+          <ValueWithUnit value={formatFloatFr(one.average)} unit="pt / match" />
+          <ContextChips
+            chips={[
+              { label: formatDateFr(one.date) },
+              { label: one.competitionName, logo: one.competitionLogo },
+              { label: `${one.points} pts en ${one.gamesCount} matchs` },
+            ]}
+          />
           {rest.length > 0 && (
-            <div className="mt-6 text-xs opacity-70 max-w-xs">
+            <div className="mt-4 w-full max-w-sm flex flex-col gap-2">
               {rest.slice(0, 3).map((r, i) => (
-                <div key={i}>{i + 2}. {r.userName} · {formatFloatFr(r.average)} ({formatDateFr(r.date)})</div>
+                <RunnerUpRow
+                  key={`${r.userId}-${r.date}-${i}`}
+                  rank={i + 2}
+                  name={r.userName}
+                  avatarUrl={r.profilePictureUrl}
+                  date={r.date}
+                  value={formatFloatFr(r.average)}
+                />
               ))}
             </div>
           )}
@@ -690,7 +719,14 @@ function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: S
         </div>
       );
     case 'award':
-      return <AwardSlide award={slide.award} revealed={awardRevealed} />;
+      return (
+        <AwardSlide
+          award={slide.award}
+          revealed={awardRevealed}
+          animDone={awardAnimDone}
+          onAnimDone={onAwardAnimDone}
+        />
+      );
     case 'personal':
       return <PersonalSlide personal={slide.personal} year={year} />;
     case 'outro':
@@ -774,19 +810,113 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
   );
 }
 
-function AwardSlide({ award, revealed }: { award: Award; revealed: boolean }) {
-  const winners = award.nominees.slice(0, award.winners);
-  const losers = award.nominees.slice(award.winners);
-  return (
-    <div className="h-full flex flex-col items-center text-center px-5 pt-6">
+/**
+ * Award slide with a three-phase ceremony on reveal:
+ *   • State 1 (revealed=false) — 2×2 alphabetical grid of nominees, photos +
+ *     names only; no scores, no rank clue.
+ *   • Tap starts the ceremony (revealed=true):
+ *       0 – 1.5 s   shared-rate count-up to each nominee's numericValue.
+ *                   Lower values hit their target earlier, so the winner's
+ *                   number is the last one still climbing (suspense).
+ *       1.7 – 2.5 s non-winners shrink + fade, winner's cell promotes to the
+ *                   centre and grows.
+ *       2.5 s +     the hero view (trophy + large gold-ringed photo + name
+ *                   + value + "Nommés : …") fades in.
+ *   • animDone=true snaps straight to the hero view (right-tap during the
+ *     animation triggers this via the player frame).
+ */
+function AwardSlide({ award, revealed, animDone, onAnimDone }: {
+  award: Award;
+  revealed: boolean;
+  animDone: boolean;
+  onAnimDone: () => void;
+}) {
+  const rankedTop4 = useMemo(() => award.nominees.slice(0, 4), [award.nominees]);
+  const winners = useMemo(() => award.nominees.slice(0, award.winners), [award.nominees, award.winners]);
+  const losers = useMemo(() => award.nominees.slice(award.winners), [award.nominees, award.winners]);
+  // Pre-reveal grid order: strictly alphabetical, so winner position gives
+  // nothing away. fr-locale compare so accents collate as French readers
+  // expect.
+  const gridNominees = useMemo(
+    () => [...rankedTop4].sort((a, b) => a.userName.localeCompare(b.userName, 'fr')),
+    [rankedTop4],
+  );
+  const maxNumeric = useMemo(
+    () => Math.max(1, ...rankedTop4.map(n => Math.abs(n.numericValue))),
+    [rankedTop4],
+  );
+  const winnerId = winners[0]?.userId ?? null;
+
+  // Animation state driven here, not by CSS alone: progress 0→1 for the
+  // shared count-up, a 'phase' flag to time the CSS shrink/promote on the
+  // non-winner / winner cells, and the final 'done' handoff to the hero view.
+  const [progress, setProgress] = useState(0);
+  const [promoting, setPromoting] = useState(false);
+  const rafRef = useRef<number | null>(null);
+  const t1Ref = useRef<number | null>(null);
+  const t2Ref = useRef<number | null>(null);
+
+  useEffect(() => {
+    // Snap on external skip (right-tap during the animation sets animDone).
+    if (animDone) {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (t1Ref.current !== null) window.clearTimeout(t1Ref.current);
+      if (t2Ref.current !== null) window.clearTimeout(t2Ref.current);
+      rafRef.current = null; t1Ref.current = null; t2Ref.current = null;
+      setProgress(1);
+      setPromoting(true);
+      return;
+    }
+    if (!revealed) {
+      setProgress(0);
+      setPromoting(false);
+      return;
+    }
+    // Drive the shared count-up at rAF cadence. Ease-out cubic keeps the
+    // numbers decelerating at the end.
+    const start = performance.now();
+    const tick = () => {
+      const elapsed = (performance.now() - start) / 1000;
+      if (elapsed >= 1.5) {
+        setProgress(1);
+        rafRef.current = null;
+        return;
+      }
+      const t = elapsed / 1.5;
+      setProgress(1 - Math.pow(1 - t, 3));
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    // Phase B: shrink the losers, promote the winner.
+    t1Ref.current = window.setTimeout(() => setPromoting(true), 1700);
+    // Phase C: hand off to the hero view.
+    t2Ref.current = window.setTimeout(() => { onAnimDone(); }, 2500);
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (t1Ref.current !== null) window.clearTimeout(t1Ref.current);
+      if (t2Ref.current !== null) window.clearTimeout(t2Ref.current);
+      rafRef.current = null; t1Ref.current = null; t2Ref.current = null;
+    };
+  }, [revealed, animDone, onAnimDone]);
+
+  // Shared header (emoji, title, description) — identical in both the grid
+  // and the hero view so the swap doesn't restart those entrance animations.
+  const header = (
+    <>
       <div className="text-5xl sm:text-6xl mb-2 animate-[popIn_0.5s_both]">{award.emoji}</div>
       <div className="font-extrabold text-2xl sm:text-3xl animate-[fadeInUp_0.6s_0.1s_both]">{award.title}</div>
       <div className="mt-1 text-sm opacity-80 max-w-sm animate-[fadeInUp_0.6s_0.3s_both]">{award.description}</div>
-      <div className="mt-5 flex-1 w-full max-w-sm">
-        {revealed ? (
-          <div className="flex flex-col items-center justify-center h-full gap-4 animate-[fadeInUp_0.5s_both]">
+    </>
+  );
+
+  if (animDone) {
+    return (
+      <div className="h-full flex flex-col items-center text-center px-5 pt-6">
+        {header}
+        <div className="mt-5 flex-1 w-full max-w-sm">
+          <div className="flex flex-col items-center justify-center h-full gap-4 animate-[fadeInUp_0.4s_both]">
             {winners.map(n => (
-              <div key={n.userId} className="flex flex-col items-center animate-[popIn_0.6s_both]">
+              <div key={n.userId} className="flex flex-col items-center">
                 <div className="text-2xl mb-1">🏆</div>
                 <Avatar name={n.userName} url={n.profilePictureUrl} size={140} glow />
                 <div className="mt-3 font-black text-2xl sm:text-3xl">{n.userName}</div>
@@ -799,32 +929,85 @@ function AwardSlide({ award, revealed }: { award: Award; revealed: boolean }) {
               </div>
             )}
           </div>
-        ) : (
-          // 2×2 nominees grid. Each cell has fixed-height slots for avatar,
-          // name and value so rows stay aligned even when one name wraps.
-          <div className="grid grid-cols-2 gap-x-3 gap-y-4 pt-2">
-            {award.nominees.slice(0, 4).map((n, i) => (
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full flex flex-col items-center text-center px-5 pt-6">
+      {header}
+      <div className="mt-5 flex-1 w-full max-w-sm">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-3 pt-2">
+          {gridNominees.map((n, i) => {
+            const isWinner = n.userId === winnerId;
+            // Shared-rate count-up: each cell's current value tracks the
+            // progress * maxNumeric curve, clamped at its own target, so
+            // lower targets freeze earlier.
+            const current = revealed
+              ? Math.min(n.numericValue, progress * maxNumeric)
+              : 0;
+            return (
               <div
                 key={n.userId}
                 className="flex flex-col items-center"
-                style={{ animation: `fadeInUp 0.5s ${0.3 + i * 0.15}s both` }}
+                style={{
+                  // Entrance stagger on the pre-reveal grid only.
+                  animation: !revealed ? `fadeInUp 0.5s ${0.3 + i * 0.15}s both` : undefined,
+                  // Phase B: non-winners shrink + fade, winner scales up.
+                  transition: 'transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.6s ease-out',
+                  transform: promoting
+                    ? (isWinner ? 'scale(1.25)' : 'scale(0.5)')
+                    : 'scale(1)',
+                  opacity: promoting && !isWinner ? 0 : 1,
+                }}
               >
                 <div className="h-16 flex items-center">
-                  <Avatar name={n.userName} url={n.profilePictureUrl} size={64} />
+                  <Avatar
+                    name={n.userName}
+                    url={n.profilePictureUrl}
+                    size={64}
+                    glow={promoting && isWinner}
+                  />
                 </div>
-                <div className="mt-2 h-10 flex items-center justify-center font-extrabold text-sm leading-tight text-center">
+                {/* min-h + items-end keeps the row aligned while pulling the
+                    name down close to the value (4-6 px gap, was 10+ with the
+                    old fixed h-10 centering). */}
+                <div className="mt-1 min-h-[2.4rem] flex items-end justify-center font-extrabold text-sm leading-tight text-center">
                   {n.userName}
                 </div>
-                <div className="h-5 flex items-center text-sm font-bold text-[#34d399]">
-                  {n.value}
+                <div
+                  className="mt-1 h-5 flex items-center justify-center text-sm font-bold text-[#34d399] transition-opacity duration-200"
+                  style={{ opacity: revealed ? 1 : 0 }}
+                >
+                  {revealed ? formatCountSample(current, n.value) : ' '}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
+            );
+          })}
+        </div>
       </div>
     </div>
   );
+}
+
+/**
+ * Format an in-flight count-up value so it mirrors the final `value` string's
+ * style — same decimal count, fr-locale comma if present, suffix preserved
+ * verbatim. Example: progress * target = 37.2, sample = "48 toopils" →
+ * "37 toopils"; sample = "1,83 buts/match" → "1,42 buts/match".
+ */
+function formatCountSample(current: number, sample: string): string {
+  const match = sample.match(/^(-?\d+(?:[.,]\d+)?)(.*)$/);
+  if (!match) return sample;
+  const numStr = match[1];
+  const rest = match[2];
+  const comma = numStr.includes(',');
+  const decimalPart = comma ? numStr.split(',')[1] : numStr.includes('.') ? numStr.split('.')[1] : '';
+  const decimals = decimalPart ? decimalPart.length : 0;
+  let formatted = current.toFixed(decimals);
+  if (comma) formatted = formatted.replace('.', ',');
+  return formatted + rest;
 }
 
 function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: number }) {
@@ -953,6 +1136,73 @@ const FlyChip = memo(function FlyChip({
 });
 
 // --- Small building blocks ----------------------------------------------
+
+// A dominant number + a small unit next to it. The number always wins the
+// composition: unit is ~35 % of its size, white at 70 %. Used by the day-stat
+// slides in place of the old "{n} unit" plain-text line.
+function ValueWithUnit({ value, unit }: { value: string; unit: string }) {
+  return (
+    <div className="mt-2 flex items-baseline justify-center gap-2">
+      <span className="font-black leading-none text-[#34d399]" style={{ fontSize: 'clamp(56px, 18vw, 80px)' }}>
+        {value}
+      </span>
+      <span className="font-extrabold text-white/70" style={{ fontSize: 'clamp(16px, 5vw, 22px)' }}>
+        {unit}
+      </span>
+    </div>
+  );
+}
+
+// Compact context chips row: date · [logo + name] · "X pts en Y matchs" etc.
+// Same visual language as the other dark-tinted cards (bg-white/5 / border-white/10).
+function ContextChips({ chips }: { chips: Array<{ label: string; logo?: string | null }> }) {
+  return (
+    <div className="mt-4 flex flex-wrap justify-center gap-1.5 max-w-xs">
+      {chips.map((c, i) => (
+        <div
+          key={i}
+          className="flex items-center gap-1.5 rounded-full bg-white/5 border border-white/10 px-2.5 py-1 text-[11px] font-semibold"
+        >
+          {c.logo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={c.logo} alt="" className="w-3.5 h-3.5 object-contain" />
+          ) : null}
+          <span className="whitespace-nowrap">{c.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// One compact runner-up row — same shell as the podium cards. Rank circle,
+// small avatar, name (bold) + muted date, green value aligned right.
+function RunnerUpRow({
+  rank,
+  name,
+  avatarUrl,
+  date,
+  value,
+}: {
+  rank: number;
+  name: string;
+  avatarUrl: string | null;
+  date: string;
+  value: string;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl bg-white/5 border border-white/10 px-3 py-2">
+      <div className="w-6 h-6 rounded-full bg-white/10 grid place-items-center text-[11px] font-black">
+        {rank}
+      </div>
+      <Avatar name={name} url={avatarUrl} size={32} />
+      <div className="flex-1 text-left min-w-0">
+        <div className="font-extrabold text-sm leading-tight truncate">{name}</div>
+        <div className="text-[11px] opacity-60 leading-tight">{formatDateFr(date, 'short')}</div>
+      </div>
+      <div className="font-extrabold text-sm text-[#34d399]">{value}</div>
+    </div>
+  );
+}
 
 function Stat({ n, label, gold }: { n: number; label: string; gold?: boolean }) {
   return (
