@@ -18,6 +18,7 @@ import {
   BanknotesIcon
 } from '@heroicons/react/24/outline';
 import React from 'react';
+import BilanOverlay from '../components/BilanOverlay';
 import axios from 'axios';
 import RecordsSection from '../components/RecordsSection';
 
@@ -96,6 +97,7 @@ interface CurrentUserStats {
 export default function Stats({ currentUser }: { currentUser: LeaderboardUser }) {
   const { t } = useTranslation('common');
   const router = useRouter();
+  const [bilanOpen, setBilanOpen] = useState(false);
   const [leaderboardData, setLeaderboardData] = useState<LeaderboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [personalStatsLoading, setPersonalStatsLoading] = useState(false);
@@ -363,10 +365,11 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
     <div className="bg-[#f3f4f6] dark:bg-[rgb(20,20,20)] min-h-screen">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 md:py-10">
 
-        {/* Bilan 2026 link */}
-        <a
-          href="/bilan/2026"
-          className="group block mb-6 overflow-hidden rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#00A36C] via-[#0b5d43] to-[#04140d] text-white shadow-lg hover:shadow-xl transition-shadow"
+        {/* Bilan 2026 link — opens as an overlay, same as the dashboard banner. */}
+        <button
+          type="button"
+          onClick={() => setBilanOpen(true)}
+          className="group block w-full text-left mb-6 overflow-hidden rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#00A36C] via-[#0b5d43] to-[#04140d] text-white shadow-lg hover:shadow-xl transition-shadow"
           aria-label="Ouvrir le Bilan 2026"
         >
           <div className="flex items-center justify-between gap-4">
@@ -379,7 +382,8 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
               Commencer →
             </span>
           </div>
-        </a>
+        </button>
+        {bilanOpen && <BilanOverlay year={2026} onClose={() => setBilanOpen(false)} backdrop="dashboard" />}
 
         {/* Remarque Banner - much more visible */}
         {!loading && leaderboardData && (
