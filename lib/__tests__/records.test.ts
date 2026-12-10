@@ -94,6 +94,47 @@ describe('computeRecords — bestDays / worstDays', () => {
     expect(r.worstDays).toHaveLength(1);
     expect(r.worstDays[0]).toMatchObject({ userId: 'u1', points: 0, betsPlaced: 5, pointsPerBet: 0 });
   });
+
+  it('bestDayAverages shares the >=5 bets threshold and ranks by points-per-bet DESC', () => {
+    // Alice: 5 bets, 10 pts → 2.0/pari. Bob: 4 bets, 12 pts → excluded (< 5 bets).
+    const aliceDay = Array.from({ length: 5 }, (_, i) => g(`ad${i}`, 'c1', `2025-10-10T${10 + i}:00:00Z`, 1, 0));
+    const bobDay = Array.from({ length: 4 }, (_, i) => g(`bd${i}`, 'c1', `2025-10-11T${10 + i}:00:00Z`, 1, 0));
+    const bets = [
+      ...aliceDay.map(x => b('u1', x.id, 2, 1, 0)),
+      ...bobDay.map(x => b('u2', x.id, 3, 1, 0)),
+    ];
+    const r = computeRecords(makeInput({ games: [...aliceDay, ...bobDay], bets, competitions, users, competitionUsers }));
+    expect(r.bestDayAverages).toHaveLength(1);
+    expect(r.bestDayAverages[0]).toMatchObject({ userId: 'u1', points: 10, betsPlaced: 5, pointsPerBet: 2 });
+  });
+});
+
+describe('computeRecords — mostExactInOneDay', () => {
+  const competitions = [{ id: 'c1', name: 'UCL', status: 'ACTIVE', logo: null, startDate: new Date('2025-09-15') }];
+  const users = [
+    { id: 'u1', name: 'A', profilePictureUrl: null },
+    { id: 'u2', name: 'B', profilePictureUrl: null },
+  ];
+  const competitionUsers = [
+    { userId: 'u1', competitionId: 'c1' },
+    { userId: 'u2', competitionId: 'c1' },
+  ];
+
+  it('tiebreaks equal exact-score counts by fewer bets placed that day', () => {
+    // Both players got exactly 2 exact scores on the same day, but u1 placed 3 bets (2/3)
+    // while u2 placed 6 bets (2/6). The compact ratio 2/3 beats 2/6.
+    const games = Array.from({ length: 6 }, (_, i) => g(`g${i}`, 'c1', `2025-10-01T${10 + i}:00:00Z`, 1, 0));
+    const bets = [
+      // u1: 3 bets, 2 exact
+      b('u1', 'g0', 3, 1, 0), b('u1', 'g1', 3, 1, 0), b('u1', 'g2', 0, 0, 0),
+      // u2: 6 bets, 2 exact
+      b('u2', 'g0', 3, 1, 0), b('u2', 'g1', 3, 1, 0),
+      b('u2', 'g2', 0, 0, 0), b('u2', 'g3', 0, 0, 0), b('u2', 'g4', 0, 0, 0), b('u2', 'g5', 0, 0, 0),
+    ];
+    const r = computeRecords(makeInput({ games, bets, competitions, users, competitionUsers }));
+    expect(r.mostExactInOneDay[0]).toMatchObject({ userId: 'u1', exactScores: 2, betsPlaced: 3 });
+    expect(r.mostExactInOneDay[1]).toMatchObject({ userId: 'u2', exactScores: 2, betsPlaced: 6 });
+  });
 });
 
 describe('computeRecords — leaderRuns / lastRuns', () => {
@@ -209,38 +250,6 @@ describe('computeRecords — upsetHunters', () => {
   });
 });
 
-describe('computeRecords — biggestClimbs / biggestFalls', () => {
-  const competitions = [{ id: 'c1', name: 'UCL', status: 'ACTIVE', logo: null, startDate: new Date('2025-09-15') }];
-  const users = [
-    { id: 'u1', name: 'A', profilePictureUrl: null },
-    { id: 'u2', name: 'B', profilePictureUrl: null },
-    { id: 'u3', name: 'C', profilePictureUrl: null },
-  ];
-  const competitionUsers = [
-    { userId: 'u1', competitionId: 'c1' },
-    { userId: 'u2', competitionId: 'c1' },
-    { userId: 'u3', competitionId: 'c1' },
-  ];
-
-  it('skips the first matchday and reports position deltas with tied ranks', () => {
-    const games = [
-      g('d1g1', 'c1', '2025-10-01T18:00:00Z', 1, 0),
-      g('d2g1', 'c1', '2025-10-02T18:00:00Z', 1, 0),
-    ];
-    // D1: u1=3, u2=1, u3=0 → positions 1,2,3
-    // D2: u1=0, u2=3, u3=3 → cum 3,4,3 → positions 2 (u1,u3 tied), 1 (u2), 2 → u2 climbs 2→1 delta=1; u3 climbs 3→2 delta=1; u1 falls 1→2 delta=-1
-    const bets = [
-      b('u1', 'd1g1', 3), b('u2', 'd1g1', 1), b('u3', 'd1g1', 0),
-      b('u1', 'd2g1', 0), b('u2', 'd2g1', 3), b('u3', 'd2g1', 3),
-    ];
-    const r = computeRecords(makeInput({ games, bets, competitions, users, competitionUsers }));
-    const climbUserIds = r.biggestClimbs.map(x => x.userId).sort();
-    expect(climbUserIds).toEqual(['u2', 'u3']);
-    expect(r.biggestClimbs[0].delta).toBe(1);
-    expect(r.biggestFalls[0]).toMatchObject({ userId: 'u1', delta: -1 });
-  });
-});
-
 describe('computeRecords — forgottenBets', () => {
   const competitions = [{ id: 'c1', name: 'UCL', status: 'ACTIVE', logo: null, startDate: new Date('2025-09-15') }];
   const users = [
@@ -263,60 +272,6 @@ describe('computeRecords — forgottenBets', () => {
     const u1 = r.forgottenBets.find(x => x.userId === 'u1');
     expect(u1).toMatchObject({ forgotten: 2, gamesCount: 3 });
     expect(r.forgottenBets.find(x => x.userId === 'u2')).toBeUndefined(); // bet on all 3, no forgotten
-  });
-});
-
-describe('computeRecords — comebacks', () => {
-  const competitions = [{ id: 'c1', name: 'UCL (done)', status: 'COMPLETED', logo: null, startDate: new Date('2025-09-15') }];
-  const users = [
-    { id: 'u1', name: 'A', profilePictureUrl: null },
-    { id: 'u2', name: 'B', profilePictureUrl: null },
-    { id: 'u3', name: 'C', profilePictureUrl: null },
-  ];
-  const competitionUsers = [
-    { userId: 'u1', competitionId: 'c1' },
-    { userId: 'u2', competitionId: 'c1' },
-    { userId: 'u3', competitionId: 'c1' },
-  ];
-
-  it('surfaces winners who were last at some matchday', () => {
-    const games = [
-      g('d1g1', 'c1', '2025-10-01T18:00:00Z', 1, 0),
-      g('d2g1', 'c1', '2025-10-02T18:00:00Z', 1, 0),
-      g('d3g1', 'c1', '2025-10-03T18:00:00Z', 1, 0),
-    ];
-    // D1: u1=0, u2=3, u3=1  → u1 last
-    // D2: u1=+3, u2=0, u3=+0 → cum 3, 3, 1 → u3 last
-    // D3: u1=+3, u2=0, u3=+0 → cum 6, 3, 1 → u1 clear winner. u1 was last on D1.
-    const bets = [
-      b('u1', 'd1g1', 0), b('u2', 'd1g1', 3), b('u3', 'd1g1', 1),
-      b('u1', 'd2g1', 3), b('u2', 'd2g1', 0), b('u3', 'd2g1', 0),
-      b('u1', 'd3g1', 3), b('u2', 'd3g1', 0), b('u3', 'd3g1', 0),
-    ];
-    const r = computeRecords(makeInput({ games, bets, competitions, users, competitionUsers }));
-    expect(r.comebacks).toHaveLength(1);
-    expect(r.comebacks[0]).toMatchObject({ userId: 'u1', worstPosition: 3, worstPositionDate: '2025-10-01' });
-  });
-
-  it('excludes winners who were never last', () => {
-    const games = [
-      g('d1g1', 'c1', '2025-10-01T18:00:00Z', 1, 0),
-      g('d2g1', 'c1', '2025-10-02T18:00:00Z', 1, 0),
-    ];
-    const bets = [
-      b('u1', 'd1g1', 3), b('u2', 'd1g1', 1), b('u3', 'd1g1', 0),
-      b('u1', 'd2g1', 3), b('u2', 'd2g1', 1), b('u3', 'd2g1', 0),
-    ];
-    const r = computeRecords(makeInput({ games, bets, competitions, users, competitionUsers }));
-    expect(r.comebacks).toEqual([]);
-  });
-
-  it('skips competitions that are not COMPLETED', () => {
-    const competitionsActive = [{ id: 'c1', name: 'UCL', status: 'ACTIVE', logo: null, startDate: new Date('2025-09-15') }];
-    const games = [g('d1g1', 'c1', '2025-10-01T18:00:00Z', 1, 0)];
-    const bets = [b('u1', 'd1g1', 0), b('u2', 'd1g1', 3), b('u3', 'd1g1', 1)];
-    const r = computeRecords(makeInput({ games, bets, competitions: competitionsActive, users, competitionUsers }));
-    expect(r.comebacks).toEqual([]);
   });
 });
 

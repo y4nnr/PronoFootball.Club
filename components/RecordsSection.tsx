@@ -42,6 +42,7 @@ interface DayExactRecord extends PlayerRef {
   date: string;
   exactScores: number;
   betsPlaced: number;
+  gamesCount: number;
   rank: number;
 }
 
@@ -50,16 +51,6 @@ interface CountRecord extends PlayerRef {
   count: number;
   rank: number;
   mostRecentDate?: string;
-}
-
-interface PositionChangeRecord extends PlayerRef {
-  competition: CompetitionRef;
-  fromDate: string;
-  toDate: string;
-  fromPosition: number;
-  toPosition: number;
-  delta: number;
-  rank: number;
 }
 
 interface AverageRecord extends PlayerRef {
@@ -78,26 +69,18 @@ interface ForgottenRecord extends PlayerRef {
   rank: number;
 }
 
-interface ComebackRecord extends PlayerRef {
-  competition: CompetitionRef;
-  worstPosition: number;
-  worstPositionDate: string;
-}
-
 interface RecordsResponse {
   scope: { startDate: string; competitionIds: string[]; computedAt: string };
   bestDays: DayRecord[];
+  bestDayAverages: WorstDayRecord[];
   worstDays: WorstDayRecord[];
   leaderRuns: RunRecord[];
   lastRuns: RunRecord[];
   mostExactInOneDay: DayExactRecord[];
   loneExact: CountRecord[];
   upsetHunters: CountRecord[];
-  biggestClimbs: PositionChangeRecord[];
-  biggestFalls: PositionChangeRecord[];
   bestCompetitionAverages: AverageRecord[];
   forgottenBets: ForgottenRecord[];
-  comebacks: ComebackRecord[];
 }
 
 // ---------- Formatters ----------------------------------------------------
@@ -273,8 +256,26 @@ const RecordsSection = memo((_props: Props) => {
               )} />
             </RecordCard>
 
-            {/* Record 2 — worst day */}
-            <RecordCard title="Pire journée" subtitle="Moyenne/pari la plus basse · min. 5 paris placés" empty={data.worstDays.length === 0}>
+            {/* Record 2a — best average in one day (new) */}
+            <RecordCard title="Meilleure moyenne en une journée" subtitle="Le plus de points par pari placé (min. 5 paris)" empty={data.bestDayAverages.length === 0}>
+              <RowList items={data.bestDayAverages} renderRow={r => (
+                <>
+                  <RankBadge rank={r.rank} />
+                  <div className="flex-1 min-w-0">
+                    <PlayerCell player={r} />
+                    <div className="flex items-center gap-1 mt-0.5">
+                      <CompetitionCell competition={r.competition} />
+                      <span className="text-[10px] text-gray-400 dark:text-gray-500">·</span>
+                      <span className="text-[10px] text-gray-500 dark:text-gray-400">{formatDay(r.date)}</span>
+                    </div>
+                  </div>
+                  <Value>{ptsLabel(r.points)} · {r.betsPlaced}/{r.gamesCount} ({r.pointsPerBet.toFixed(2)}/pari)</Value>
+                </>
+              )} />
+            </RecordCard>
+
+            {/* Record 2b — worst day */}
+            <RecordCard title="Pire journée" subtitle="Le moins de points par pari placé (min. 5 paris)" empty={data.worstDays.length === 0}>
               <RowList items={data.worstDays} renderRow={r => (
                 <>
                   <RankBadge rank={r.rank} />
@@ -327,8 +328,8 @@ const RecordsSection = memo((_props: Props) => {
               )} />
             </RecordCard>
 
-            {/* Record 6 — most exact scores in one day */}
-            <RecordCard title="Plus de scores exacts en un jour" empty={data.mostExactInOneDay.length === 0}>
+            {/* Record 6 — most exact scores in one day. Tiebreak: fewer bets placed wins. */}
+            <RecordCard title="Plus de scores exacts en un jour" subtitle="Égalités : le moins de paris placés l'emporte" empty={data.mostExactInOneDay.length === 0}>
               <RowList items={data.mostExactInOneDay} renderRow={r => (
                 <>
                   <RankBadge rank={r.rank} />
@@ -340,7 +341,7 @@ const RecordsSection = memo((_props: Props) => {
                       <span className="text-[10px] text-gray-500 dark:text-gray-400">{formatDay(r.date)}</span>
                     </div>
                   </div>
-                  <Value>{r.exactScores} / {r.betsPlaced} paris</Value>
+                  <Value>{r.exactScores} exact{r.exactScores > 1 ? 's' : ''} · {r.betsPlaced}/{r.gamesCount}</Value>
                 </>
               )} />
             </RecordCard>
@@ -364,7 +365,7 @@ const RecordsSection = memo((_props: Props) => {
             </RecordCard>
 
             {/* Record 8 — upset hunters */}
-            <RecordCard title="Chasseurs de surprises" subtitle="Bons résultats contre l'avis majoritaire" empty={data.upsetHunters.length === 0}>
+            <RecordCard title="Chasseurs de surprises" subtitle="Pari gagnant alors que la majorité avait parié autre chose" empty={data.upsetHunters.length === 0}>
               <RowList items={data.upsetHunters} renderRow={r => (
                 <>
                   <RankBadge rank={r.rank} />
@@ -372,42 +373,6 @@ const RecordsSection = memo((_props: Props) => {
                     <PlayerCell player={r} />
                   </div>
                   <Value>{r.count}×</Value>
-                </>
-              )} />
-            </RecordCard>
-
-            {/* Record 9a — biggest climb */}
-            <RecordCard title="Plus grosse remontée" subtitle="Places gagnées entre deux journées" empty={data.biggestClimbs.length === 0}>
-              <RowList items={data.biggestClimbs} renderRow={r => (
-                <>
-                  <RankBadge rank={r.rank} />
-                  <div className="flex-1 min-w-0">
-                    <PlayerCell player={r} />
-                    <div className="flex items-center gap-1 mt-0.5">
-                      <CompetitionCell competition={r.competition} />
-                      <span className="text-[10px] text-gray-400 dark:text-gray-500">·</span>
-                      <span className="text-[10px] text-gray-500 dark:text-gray-400">{formatDay(r.toDate)}</span>
-                    </div>
-                  </div>
-                  <Value>+{r.delta} ({r.fromPosition}ᵉ → {r.toPosition}ᵉ)</Value>
-                </>
-              )} />
-            </RecordCard>
-
-            {/* Record 9b — biggest fall */}
-            <RecordCard title="Plus grosse chute" subtitle="Places perdues entre deux journées" empty={data.biggestFalls.length === 0}>
-              <RowList items={data.biggestFalls} renderRow={r => (
-                <>
-                  <RankBadge rank={r.rank} />
-                  <div className="flex-1 min-w-0">
-                    <PlayerCell player={r} />
-                    <div className="flex items-center gap-1 mt-0.5">
-                      <CompetitionCell competition={r.competition} />
-                      <span className="text-[10px] text-gray-400 dark:text-gray-500">·</span>
-                      <span className="text-[10px] text-gray-500 dark:text-gray-400">{formatDay(r.toDate)}</span>
-                    </div>
-                  </div>
-                  <Value>{r.delta} ({r.fromPosition}ᵉ → {r.toPosition}ᵉ)</Value>
                 </>
               )} />
             </RecordCard>
@@ -446,23 +411,6 @@ const RecordsSection = memo((_props: Props) => {
               )} />
             </RecordCard>
 
-            {/* Record 12 — comebacks */}
-            <RecordCard title="Remontées héroïques" subtitle="Vainqueurs passés par la dernière place" empty={data.comebacks.length === 0}>
-              {data.comebacks.length === 0 ? null : (
-                <RowList items={data.comebacks} renderRow={(r, i) => (
-                  <>
-                    <RankBadge rank={i + 1} />
-                    <div className="flex-1 min-w-0">
-                      <PlayerCell player={r} />
-                      <div className="flex items-center gap-1 mt-0.5">
-                        <CompetitionCell competition={r.competition} />
-                      </div>
-                    </div>
-                    <Value>parti {r.worstPosition}ᵉ</Value>
-                  </>
-                )} />
-              )}
-            </RecordCard>
           </div>
         )}
       </div>

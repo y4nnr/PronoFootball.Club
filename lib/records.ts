@@ -112,16 +112,7 @@ export interface DayExactRecord extends PlayerRef {
   date: string;
   exactScores: number;
   betsPlaced: number;
-  rank: number;
-}
-
-export interface PositionChangeRecord extends PlayerRef {
-  competition: CompetitionRef;
-  fromDate: string;      // iso of the previous matchday
-  toDate: string;        // iso of the matchday where the change was observed
-  fromPosition: number;
-  toPosition: number;
-  delta: number;         // fromPosition - toPosition (positive = climbed)
+  gamesCount: number;
   rank: number;
 }
 
@@ -141,12 +132,6 @@ export interface ForgottenRecord extends PlayerRef {
   rank: number;
 }
 
-export interface ComebackRecord extends PlayerRef {
-  competition: CompetitionRef;
-  worstPosition: number;      // the lowest (= worst) position they ever held during the comp
-  worstPositionDate: string;  // iso of the matchday where that worst position was recorded
-}
-
 export interface RecordsOutput {
   scope: {
     startDate: string;        // iso of RECORDS_SCOPE_START_DATE
@@ -154,17 +139,16 @@ export interface RecordsOutput {
     computedAt: string;       // iso of now
   };
   bestDays: DayRecord[];
+  /** Best points-per-bet in one day, min 5 bets (same threshold as worstDays). */
+  bestDayAverages: WorstDayRecord[];
   worstDays: WorstDayRecord[];
   leaderRuns: RunRecord[];
   lastRuns: RunRecord[];
   mostExactInOneDay: DayExactRecord[];
   loneExact: CountRecord[];
   upsetHunters: CountRecord[];
-  biggestClimbs: PositionChangeRecord[];
-  biggestFalls: PositionChangeRecord[];
   bestCompetitionAverages: AverageRecord[];
   forgottenBets: ForgottenRecord[];
-  comebacks: ComebackRecord[];
 }
 
 // ---------- Small helpers -------------------------------------------------
@@ -326,11 +310,28 @@ export function computeRecords(input: RecordsInput, now: Date = new Date()): Rec
     rank: a.rank,
   }));
 
-  const worstDayPool = dayAggList
+  // Pool shared by bestDayAverages and worstDays: both use the >=5 bets threshold to
+  // keep tiny-sample days (one lucky exact score in a lone bet, for example) out of the
+  // "best average" list and short slates out of the "worst average" list.
+  const dayAveragePool = dayAggList
     .filter(a => a.betsPlaced >= 5)
     .map(a => ({ ...a, pointsPerBet: a.points / a.betsPlaced }));
+  const bestDayAverages: WorstDayRecord[] = topNWithTies(
+    dayAveragePool,
+    (a, b) => b.pointsPerBet - a.pointsPerBet || b.points - a.points,
+    5,
+  ).map(a => ({
+    ...asPlayerRef(a.userId),
+    competition: asCompetitionRef(a.competitionId),
+    date: a.dateKey,
+    points: a.points,
+    betsPlaced: a.betsPlaced,
+    gamesCount: a.gamesCount,
+    pointsPerBet: a.pointsPerBet,
+    rank: a.rank,
+  }));
   const worstDays: WorstDayRecord[] = topNWithTies(
-    worstDayPool,
+    dayAveragePool,
     (a, b) => a.pointsPerBet - b.pointsPerBet || a.points - b.points,
     5,
   ).map(a => ({
@@ -479,9 +480,10 @@ export function computeRecords(input: RecordsInput, now: Date = new Date()): Rec
   // the same intent at the matchday grain, which matches how points are scored.
 
   // ---------- Record 6: most exact scores in one day -----------------------
+  // Tiebreak intentionally favours fewer bets placed: 3 exact out of 6 beats 3 out of 18.
   const mostExactInOneDay: DayExactRecord[] = topNWithTies(
     dayAggList.filter(a => a.exactScores > 0),
-    (a, b) => b.exactScores - a.exactScores || b.betsPlaced - a.betsPlaced,
+    (a, b) => b.exactScores - a.exactScores || a.betsPlaced - b.betsPlaced,
     5,
   ).map(a => ({
     ...asPlayerRef(a.userId),
@@ -489,6 +491,7 @@ export function computeRecords(input: RecordsInput, now: Date = new Date()): Rec
     date: a.dateKey,
     exactScores: a.exactScores,
     betsPlaced: a.betsPlaced,
+    gamesCount: a.gamesCount,
     rank: a.rank,
   }));
 
@@ -545,84 +548,9 @@ export function computeRecords(input: RecordsInput, now: Date = new Date()): Rec
     5,
   ).map(a => ({ ...asPlayerRef(a.userId), count: a.count, rank: a.rank }));
 
-  // ---------- Record 9: biggest climb / fall in one day --------------------
-  // Per competition, compute standings after each matchday, then compare to the
-  // previous matchday. Positions share rank on ties (1,1,3).
-  const climbsRaw: Array<{ userId: string; competitionId: string; fromDate: string; toDate: string; fromPosition: number; toPosition: number; delta: number }> = [];
-
-  for (const [competitionId, compGames] of Array.from(gamesByCompetition.entries())) {
-    const participants = usersByCompetition.get(competitionId) ?? new Set<string>();
-    if (participants.size === 0) continue;
-    const participantIds = Array.from(participants);
-
-    // Group by matchday
-    const matchdays: Array<{ dateKey: string; games: RecordsInputGame[] }> = [];
-    let curDayKey = '';
-    for (const g of compGames) {
-      const dk = dayKey(g.date);
-      if (dk !== curDayKey) {
-        matchdays.push({ dateKey: dk, games: [] });
-        curDayKey = dk;
-      }
-      matchdays[matchdays.length - 1].games.push(g);
-    }
-
-    const cum = new Map<string, number>();
-    for (const uid of participantIds) cum.set(uid, 0);
-
-    const positionAt = (): Map<string, number> => {
-      // Rank with ties: users sorted desc by points; two users at same points share rank.
-      const arr = Array.from(cum.entries()).sort((a, b) => b[1] - a[1]);
-      const positions = new Map<string, number>();
-      let position = 0;
-      let placed = 0;
-      let lastPts = Number.POSITIVE_INFINITY;
-      for (const [uid, pts] of arr) {
-        if (pts !== lastPts) {
-          position = placed + 1;
-          lastPts = pts;
-        }
-        positions.set(uid, position);
-        placed++;
-      }
-      return positions;
-    };
-
-    let prevPositions: Map<string, number> | null = null;
-    let prevDateKey = '';
-    for (const md of matchdays) {
-      for (const g of md.games) {
-        const gBets = betsByGame.get(g.id);
-        if (!gBets) continue;
-        for (const b of gBets) {
-          cum.set(b.userId, (cum.get(b.userId) ?? 0) + b.points);
-        }
-      }
-      const positions = positionAt();
-      if (prevPositions) {
-        for (const uid of participantIds) {
-          const from = prevPositions.get(uid) ?? positions.size;
-          const to = positions.get(uid) ?? positions.size;
-          const delta = from - to;
-          if (delta === 0) continue;
-          climbsRaw.push({ userId: uid, competitionId, fromDate: prevDateKey, toDate: md.dateKey, fromPosition: from, toPosition: to, delta });
-        }
-      }
-      prevPositions = positions;
-      prevDateKey = md.dateKey;
-    }
-  }
-
-  const biggestClimbs: PositionChangeRecord[] = topNWithTies(
-    climbsRaw.filter(c => c.delta > 0),
-    (a, b) => b.delta - a.delta,
-    5,
-  ).map(c => ({ ...asPlayerRef(c.userId), competition: asCompetitionRef(c.competitionId), fromDate: c.fromDate, toDate: c.toDate, fromPosition: c.fromPosition, toPosition: c.toPosition, delta: c.delta, rank: c.rank }));
-  const biggestFalls: PositionChangeRecord[] = topNWithTies(
-    climbsRaw.filter(c => c.delta < 0),
-    (a, b) => a.delta - b.delta,
-    5,
-  ).map(c => ({ ...asPlayerRef(c.userId), competition: asCompetitionRef(c.competitionId), fromDate: c.fromDate, toDate: c.toDate, fromPosition: c.fromPosition, toPosition: c.toPosition, delta: c.delta, rank: c.rank }));
+  // Record 9 (biggest climb / fall) was removed on purpose: both lists were dominated
+  // by the first weeks of any competition, where a single winning bet shoots a player
+  // several places up or down. Not a meaningful record once the standings settle.
 
   // ---------- Record 10: best competition average --------------------------
   // Per (userId, competitionId): points, bets, comp's games. Require bets >= 0.5 * games.
@@ -664,79 +592,9 @@ export function computeRecords(input: RecordsInput, now: Date = new Date()): Rec
     5,
   ).map(f => ({ ...asPlayerRef(f.userId), competition: asCompetitionRef(f.competitionId), forgotten: f.forgotten, gamesCount: f.gamesCount, rank: f.rank }));
 
-  // ---------- Record 12: comebacks -----------------------------------------
-  const comebacks: ComebackRecord[] = [];
-  for (const [competitionId, compGames] of Array.from(gamesByCompetition.entries())) {
-    const comp = competitionById.get(competitionId);
-    if (!comp || comp.status !== 'COMPLETED') continue;
-    const participants = usersByCompetition.get(competitionId) ?? new Set<string>();
-    if (participants.size === 0) continue;
-    const participantIds = Array.from(participants);
-
-    // Rebuild per-matchday standings to find positions over time and the winner.
-    const matchdays: Array<{ dateKey: string; games: RecordsInputGame[] }> = [];
-    let curDayKey = '';
-    for (const g of compGames) {
-      const dk = dayKey(g.date);
-      if (dk !== curDayKey) {
-        matchdays.push({ dateKey: dk, games: [] });
-        curDayKey = dk;
-      }
-      matchdays[matchdays.length - 1].games.push(g);
-    }
-
-    const cum = new Map<string, number>();
-    for (const uid of participantIds) cum.set(uid, 0);
-    const timeline: Array<{ dateKey: string; positions: Map<string, number>; lastSet: Set<string> }> = [];
-    for (const md of matchdays) {
-      for (const g of md.games) {
-        const gBets = betsByGame.get(g.id);
-        if (!gBets) continue;
-        for (const b of gBets) {
-          cum.set(b.userId, (cum.get(b.userId) ?? 0) + b.points);
-        }
-      }
-      const arr = Array.from(cum.entries()).sort((a, b) => b[1] - a[1]);
-      const positions = new Map<string, number>();
-      let position = 0;
-      let placed = 0;
-      let lastPts = Number.POSITIVE_INFINITY;
-      for (const [uid, pts] of arr) {
-        if (pts !== lastPts) { position = placed + 1; lastPts = pts; }
-        positions.set(uid, position);
-        placed++;
-      }
-      const cumValues = Array.from(cum.values());
-      const bottomPts = Math.min.apply(null, cumValues);
-      const lastSet = new Set<string>();
-      for (const [uid, pts] of Array.from(cum.entries())) if (pts === bottomPts) lastSet.add(uid);
-      timeline.push({ dateKey: md.dateKey, positions, lastSet });
-    }
-
-    // Winner = user with max final cumulative points. Tie: skip (no single winner).
-    const finalArr = Array.from(cum.entries()).sort((a, b) => b[1] - a[1]);
-    if (finalArr.length < 2) continue;
-    if (finalArr[0][1] === finalArr[1][1]) continue;
-    const winnerId = finalArr[0][0];
-
-    // Find the matchday where the winner held the lowest (worst = highest number) position.
-    let worstPosition = -Infinity;
-    let worstPositionDate = '';
-    let everLast = false;
-    for (const t of timeline) {
-      const pos = t.positions.get(winnerId) ?? participants.size;
-      if (t.lastSet.has(winnerId)) everLast = true;
-      if (pos > worstPosition) { worstPosition = pos; worstPositionDate = t.dateKey; }
-    }
-    if (!everLast) continue;
-
-    comebacks.push({
-      ...asPlayerRef(winnerId),
-      competition: asCompetitionRef(competitionId),
-      worstPosition,
-      worstPositionDate,
-    });
-  }
+  // Record 12 (comebacks) was removed on purpose — like the climb/fall pair above,
+  // every candidate was a player who happened to score 0 on the first matchday, which
+  // dominated the ranking without being meaningful.
 
   return {
     scope: {
@@ -745,16 +603,14 @@ export function computeRecords(input: RecordsInput, now: Date = new Date()): Rec
       computedAt: now.toISOString(),
     },
     bestDays,
+    bestDayAverages,
     worstDays,
     leaderRuns,
     lastRuns,
     mostExactInOneDay,
     loneExact,
     upsetHunters,
-    biggestClimbs,
-    biggestFalls,
     bestCompetitionAverages,
     forgottenBets,
-    comebacks,
   };
 }
