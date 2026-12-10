@@ -445,9 +445,14 @@ const PlayerPointsByGameDayWidget = memo(({ competitionId }: PlayerPointsByGameD
   // filling the whole row. The track itself stays flex-1 so the totals column on the right
   // remains pinned to the right edge of every row.
   const maxColumnWidth = 40;
-  // Tighter than 80 so the optional "X/Y bets-placed" subscript fits between the bar top
-  // and the points label without the top label being clipped by the track edge.
-  const maxBarPct = 70;
+  // Max bar height as a percentage of the track. 80 leaves ~18px above a full-height bar
+  // for the points number — now that the X/Y label is in its own sub-row the stacking cap
+  // that previously forced 70 is unnecessary.
+  const maxBarPct = 80;
+  // Fixed-height slot under every candle baseline: always rendered so row heights stay
+  // constant from one matchday to the next and the X/Y label of every column lines up on
+  // the same horizontal baseline.
+  const betsSlotHeight = 14;
 
   const CandlesBody = (
     <div className="p-4 overflow-x-auto">
@@ -455,49 +460,48 @@ const PlayerPointsByGameDayWidget = memo(({ competitionId }: PlayerPointsByGameD
         {players.map((player, idx) => (
           <div
             key={player.userId}
-            className={`flex items-end space-x-4 border-b border-gray-300 dark:border-gray-600 pb-2 ${idx === 0 ? 'border-t border-gray-300 dark:border-gray-600 pt-2' : 'pt-1'}`}
+            className={`border-b border-gray-300 dark:border-gray-600 pb-2 ${idx === 0 ? 'border-t border-gray-300 dark:border-gray-600 pt-2' : 'pt-1'}`}
           >
-            <div className="flex items-center space-x-3 w-32 flex-shrink-0 pb-1">
-              <div className="w-8 h-8 rounded-full bg-gray-100 dark:bg-[rgb(40,40,40)] flex items-center justify-center text-sm font-bold text-gray-600 dark:text-gray-300">
-                {player.rank}
+            {/* Top row: avatar/name, candle track, totals pill — one visual baseline. */}
+            <div className="flex items-end space-x-4">
+              <div className="flex items-center space-x-3 w-32 flex-shrink-0 pb-1">
+                <div className="w-8 h-8 rounded-full bg-gray-100 dark:bg-[rgb(40,40,40)] flex items-center justify-center text-sm font-bold text-gray-600 dark:text-gray-300">
+                  {player.rank}
+                </div>
+                <img
+                  src={player.profilePictureUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(player.userName.toLowerCase())}&backgroundColor=b6e3f4,c0aede,d1d4f9,ffd5dc,ffdfbf`}
+                  alt={player.userName}
+                  className="w-9 h-9 rounded-full object-cover border border-gray-200 dark:border-transparent"
+                />
+                <span className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate flex-1">
+                  {player.userName}
+                </span>
               </div>
-              <img
-                src={player.profilePictureUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(player.userName.toLowerCase())}&backgroundColor=b6e3f4,c0aede,d1d4f9,ffd5dc,ffdfbf`}
-                alt={player.userName}
-                className="w-9 h-9 rounded-full object-cover border border-gray-200 dark:border-transparent"
-              />
-              <span className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate flex-1">
-                {player.userName}
-              </span>
-            </div>
 
-            <div
-              className="flex-1 flex items-end"
-              style={{ height: trackHeight, minWidth: dates.length * minColumnWidth }}
-            >
-              {dates.map(date => {
-                const points = player.daily.get(date) || 0;
-                const heightPct = (points / maxDayPoints) * maxBarPct;
-                const color = getColor(date);
-                const key = `${player.userId}|${date}`;
-                const isHovered = hoveredKey === key;
-                const betsPlaced = betsByUserDate.get(player.userId)?.get(date) ?? 0;
-                const gamesCount = gamesCountByDate.get(date) ?? 0;
-                const noBets = betsPlaced === 0;
-                // "Partial" is the condition that flags an unusual day — only shown
-                // when the player placed at least one bet but missed some games.
-                const partialBets = gamesCount > 0 && betsPlaced > 0 && betsPlaced < gamesCount;
-                const matchPlural = gamesCount > 1 ? 's' : '';
-                return (
-                  <div
-                    key={date}
-                    className="flex-1 h-full relative flex justify-center"
-                    style={{ minWidth: minColumnWidth, maxWidth: maxColumnWidth }}
-                    onMouseEnter={() => setHoveredKey(key)}
-                    onMouseLeave={() => setHoveredKey(null)}
-                  >
-                    {points > 0 ? (
-                      <>
+              <div
+                className="flex-1 flex items-end"
+                style={{ height: trackHeight, minWidth: dates.length * minColumnWidth }}
+              >
+                {dates.map(date => {
+                  const points = player.daily.get(date) || 0;
+                  const heightPct = (points / maxDayPoints) * maxBarPct;
+                  const color = getColor(date);
+                  const key = `${player.userId}|${date}`;
+                  const isHovered = hoveredKey === key;
+                  const betsPlaced = betsByUserDate.get(player.userId)?.get(date) ?? 0;
+                  const gamesCount = gamesCountByDate.get(date) ?? 0;
+                  const matchPlural = gamesCount > 1 ? 's' : '';
+                  return (
+                    <div
+                      key={date}
+                      className="flex-1 h-full relative flex justify-center"
+                      style={{ minWidth: minColumnWidth, maxWidth: maxColumnWidth }}
+                      onMouseEnter={() => setHoveredKey(key)}
+                      onMouseLeave={() => setHoveredKey(null)}
+                    >
+                      {/* Bar — renders at 0 height when points === 0, keeping the layout
+                          identical to non-zero days (no bespoke circle/dash marker). */}
+                      {points > 0 && (
                         <div
                           className="absolute bottom-0 rounded-t transition-all duration-200"
                           style={{
@@ -511,84 +515,76 @@ const PlayerPointsByGameDayWidget = memo(({ competitionId }: PlayerPointsByGameD
                             zIndex: isHovered ? 10 : 1,
                           }}
                         />
-                        <div
-                          className={`absolute text-[10px] font-bold leading-none pointer-events-none ${isDarkMode ? 'text-gray-200' : 'text-gray-700'}`}
-                          style={{ bottom: `calc(${heightPct}% + ${partialBets ? 14 : 2}px)` }}
-                        >
-                          {points}
-                        </div>
-                        {partialBets && (
-                          <div
-                            className="absolute text-[9px] font-semibold leading-none pointer-events-none text-amber-600 dark:text-amber-400"
-                            style={{ bottom: `calc(${heightPct}% + 2px)` }}
-                          >
-                            {betsPlaced}/{gamesCount}
-                          </div>
-                        )}
-                      </>
-                    ) : noBets ? (
-                      // No bet placed that day at all: a muted dash — clearly different
-                      // from the hollow circle used when every bet was placed but scored 0.
+                      )}
+                      {/* Points label — always rendered, including "0" on zero days (sits
+                          just above the baseline). Lifts with the bar on hover for parity. */}
                       <div
-                        className="absolute transition-all duration-200"
+                        className={`absolute text-[10px] font-bold leading-none pointer-events-none transition-transform duration-200 ${isDarkMode ? 'text-gray-200' : 'text-gray-700'}`}
                         style={{
-                          width: '10px',
-                          height: '2px',
-                          bottom: '4px',
-                          left: '50%',
-                          transform: isHovered ? 'translate(-50%, -2px)' : 'translate(-50%, 0)',
-                          backgroundColor: isDarkMode ? 'rgba(255,255,255,0.40)' : 'rgba(0,0,0,0.35)',
-                          borderRadius: '1px',
-                          boxShadow: isHovered ? '0 0 6px rgba(0,0,0,0.35)' : undefined,
-                          zIndex: isHovered ? 10 : 1,
+                          bottom: `calc(${heightPct}% + 2px)`,
+                          transform: isHovered ? 'translateY(-2px)' : undefined,
                         }}
-                      />
-                    ) : (
-                      <>
-                        <div
-                          className="absolute rounded-full transition-all duration-200"
-                          style={{
-                            width: '7px',
-                            height: '7px',
-                            bottom: '2px',
-                            left: '50%',
-                            transform: isHovered ? 'translate(-50%, -2px)' : 'translate(-50%, 0)',
-                            backgroundColor: 'transparent',
-                            border: `1.5px solid ${isDarkMode ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.40)'}`,
-                            boxShadow: isHovered ? '0 0 6px rgba(0,0,0,0.35)' : undefined,
-                            zIndex: isHovered ? 10 : 1,
-                          }}
-                        />
-                        {partialBets && (
-                          <div
-                            className="absolute text-[9px] font-semibold leading-none pointer-events-none text-amber-600 dark:text-amber-400"
-                            style={{ bottom: '14px' }}
-                          >
-                            {betsPlaced}/{gamesCount}
-                          </div>
-                        )}
-                      </>
-                    )}
-                    {isHovered && (
-                      <div
-                        className="absolute bottom-full mb-1 left-1/2 transform -translate-x-1/2 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-[10px] px-2 py-1 rounded whitespace-nowrap z-20 pointer-events-none"
                       >
-                        {formatDate(date)} · {points} pt{points > 1 ? 's' : ''}
-                        {gamesCount > 0 && (
-                          <> · {betsPlaced}/{gamesCount} match{matchPlural} parié{matchPlural}</>
-                        )}
+                        {points}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+                      {isHovered && (
+                        <div
+                          className="absolute bottom-full mb-1 left-1/2 transform -translate-x-1/2 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-[10px] px-2 py-1 rounded whitespace-nowrap z-20 pointer-events-none"
+                        >
+                          {formatDate(date)} · {points} pt{points > 1 ? 's' : ''}
+                          {gamesCount > 0 && (
+                            <> · {betsPlaced}/{gamesCount} match{matchPlural} parié{matchPlural}</>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex-shrink-0 pb-1 transform translate-x-2 w-20 flex justify-end">
+                <div className="bg-gray-100 dark:bg-[rgb(40,40,40)] border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 shadow-sm inline-block">
+                  <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">{player.totalPoints}</span>
+                  <span className="text-xs text-gray-500 dark:text-gray-400 ml-1">pts</span>
+                </div>
+              </div>
             </div>
 
-            <div className="flex-shrink-0 pb-1 transform translate-x-2 w-20 flex justify-end">
-              <div className="bg-gray-100 dark:bg-[rgb(40,40,40)] border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 shadow-sm inline-block">
-                <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">{player.totalPoints}</span>
-                <span className="text-xs text-gray-500 dark:text-gray-400 ml-1">pts</span>
+            {/* Bets sub-row: fixed-height slot under the candle baseline, one cell per date
+                aligned 1:1 with the track columns above. The X/Y label is always shown so
+                adjacent rows and adjacent columns all land on the same visual baseline. */}
+            <div className="flex items-start space-x-4 mt-1">
+              <div className="w-32 flex-shrink-0" />
+              <div
+                className="flex-1 flex"
+                style={{ height: betsSlotHeight, minWidth: dates.length * minColumnWidth }}
+              >
+                {dates.map(date => {
+                  const betsPlaced = betsByUserDate.get(player.userId)?.get(date) ?? 0;
+                  const gamesCount = gamesCountByDate.get(date) ?? 0;
+                  const complete = gamesCount > 0 && betsPlaced === gamesCount;
+                  const labelClass = complete
+                    ? 'font-normal text-gray-400 dark:text-gray-500'
+                    : 'font-bold text-amber-600 dark:text-amber-400';
+                  return (
+                    <div
+                      key={`${date}|bets`}
+                      className="flex-1 flex items-center justify-center"
+                      style={{ minWidth: minColumnWidth, maxWidth: maxColumnWidth }}
+                    >
+                      {gamesCount > 0 && (
+                        <span
+                          className={`text-[9px] leading-none whitespace-nowrap pointer-events-none ${labelClass}`}
+                          style={{ fontVariantNumeric: 'tabular-nums' }}
+                        >
+                          {betsPlaced}/{gamesCount}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
+              <div className="w-20 flex-shrink-0" />
             </div>
           </div>
         ))}
@@ -617,35 +613,10 @@ const PlayerPointsByGameDayWidget = memo(({ competitionId }: PlayerPointsByGameD
         <div className="w-20 flex-shrink-0" />
       </div>
 
-      {/* Legend: explains the three "unusual" markers so a quick read tells 0-pt apart from 0-bet. */}
-      <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[10px] text-gray-600 dark:text-gray-400">
-        <span className="inline-flex items-center gap-1.5">
-          <span
-            className="inline-block rounded-full"
-            style={{
-              width: '7px',
-              height: '7px',
-              border: `1.5px solid ${isDarkMode ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.40)'}`,
-            }}
-          />
-          tous les paris placés, 0 pt
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span
-            className="inline-block"
-            style={{
-              width: '10px',
-              height: '2px',
-              borderRadius: '1px',
-              backgroundColor: isDarkMode ? 'rgba(255,255,255,0.40)' : 'rgba(0,0,0,0.35)',
-            }}
-          />
-          aucun pari placé
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="font-semibold text-amber-600 dark:text-amber-400">6/9</span>
-          paris placés / matchs du jour
-        </span>
+      {/* Legend: single line labelling the X/Y sub-row. Same amber tone as the sub-row's
+          highlighted counts so the reader ties the two together without a sample number. */}
+      <div className="mt-3 text-center text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+        paris placés / matchs du jour
       </div>
     </div>
   );
