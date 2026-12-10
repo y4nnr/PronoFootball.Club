@@ -1164,8 +1164,15 @@ function ContextChips({ chips }: { chips: Array<{ label: string; logo?: string |
           className="flex items-center gap-1.5 rounded-full bg-white/5 border border-white/10 px-2.5 py-1 text-[11px] font-semibold"
         >
           {c.logo ? (
+            // Dark-on-dark crests (UCL, Europa League…) vanish on the near-black
+            // chip, so sit the logo on the same tiny white rounded tile the
+            // competitions slide uses — small p-[2px] so the crest still reads.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={c.logo} alt="" className="w-3.5 h-3.5 object-contain" />
+            <img
+              src={c.logo}
+              alt=""
+              className="w-[18px] h-[18px] object-contain bg-white rounded p-[2px]"
+            />
           ) : null}
           <span className="whitespace-nowrap">{c.label}</span>
         </div>
