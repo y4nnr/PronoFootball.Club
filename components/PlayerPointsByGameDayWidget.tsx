@@ -572,10 +572,6 @@ const PlayerPointsByGameDayWidget = memo(({ competitionId }: PlayerPointsByGameD
                 {dates.map(date => {
                   const betsPlaced = betsByUserDate.get(player.userId)?.get(date) ?? 0;
                   const gamesCount = gamesCountByDate.get(date) ?? 0;
-                  const complete = gamesCount > 0 && betsPlaced === gamesCount;
-                  const labelClass = complete
-                    ? 'font-normal text-gray-400 dark:text-gray-500'
-                    : 'font-bold text-amber-600 dark:text-amber-400';
                   return (
                     <div
                       key={`${date}|bets`}
@@ -584,7 +580,7 @@ const PlayerPointsByGameDayWidget = memo(({ competitionId }: PlayerPointsByGameD
                     >
                       {gamesCount > 0 && (
                         <span
-                          className={`text-[9px] leading-none whitespace-nowrap pointer-events-none ${labelClass}`}
+                          className="text-[9px] font-normal leading-none whitespace-nowrap pointer-events-none text-gray-400 dark:text-gray-500"
                           style={{ fontVariantNumeric: 'tabular-nums' }}
                         >
                           {betsPlaced}/{gamesCount}
@@ -623,9 +619,9 @@ const PlayerPointsByGameDayWidget = memo(({ competitionId }: PlayerPointsByGameD
         <div className="w-20 flex-shrink-0" />
       </div>
 
-      {/* Legend: single line labelling the X/Y sub-row. Same amber tone as the sub-row's
-          highlighted counts so the reader ties the two together without a sample number. */}
-      <div className="mt-3 text-center text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+      {/* Legend: single line labelling the X/Y sub-row. Matches the sub-row labels'
+          muted-grey style so the reader ties the two together. */}
+      <div className="mt-3 text-center text-[10px] font-normal text-gray-400 dark:text-gray-500">
         paris placés / matchs du jour
       </div>
     </div>
