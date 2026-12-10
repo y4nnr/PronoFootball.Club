@@ -363,6 +363,23 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
     <div className="bg-[#f3f4f6] dark:bg-[rgb(20,20,20)] min-h-screen">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 md:py-10">
 
+        {/* Bilan 2026 link */}
+        <a
+          href="/bilan/2026"
+          className="group block mb-6 overflow-hidden rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#00A36C] via-[#0b5d43] to-[#04140d] text-white shadow-lg hover:shadow-xl transition-shadow"
+          aria-label="Ouvrir le Bilan 2026"
+        >
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold tracking-[0.3em] uppercase opacity-80">Nouveau</div>
+              <div className="text-lg sm:text-xl font-extrabold mt-1">🎉 Le Bilan 2026</div>
+              <div className="text-sm opacity-90 mt-1">Revivez votre année — matchs, toopils, trophées.</div>
+            </div>
+            <span className="hidden sm:inline-block px-4 py-2 rounded-full bg-white/15 group-hover:bg-white/25 transition font-extrabold text-sm">
+              Commencer →
+            </span>
+          </div>
+        </a>
 
         {/* Remarque Banner - much more visible */}
         {!loading && leaderboardData && (

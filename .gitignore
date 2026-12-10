@@ -97,6 +97,9 @@ ecosystem.config.js
 
 # Debug / dev output that must not be committed (added 2026-04-16)
 database-backup/
+
+# Bilan / wrapped soundtrack (Pixabay licence forbids redistribution)
+public/bilan/*.mp3
 cookies.txt
 headers.txt
 cl-status.txt

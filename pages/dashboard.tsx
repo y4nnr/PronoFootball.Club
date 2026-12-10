@@ -18,6 +18,7 @@ import GameCard from '../components/GameCard';
 import CompetitionCard from '../components/CompetitionCard';
 import CountdownTimer from '../components/CountdownTimer';
 import News from '../components/News';
+import BilanBanner from '../components/BilanBanner';
 
 type UserStats = {
   totalPredictions: number;
@@ -775,7 +776,7 @@ export default function Dashboard() {
     <div className="bg-gray-50 dark:bg-[rgb(20,20,20)] min-h-screen">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 md:py-10">
 
-
+        <BilanBanner />
 
 
 
