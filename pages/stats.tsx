@@ -19,6 +19,7 @@ import {
 } from '@heroicons/react/24/outline';
 import React from 'react';
 import axios from 'axios';
+import RecordsSection from '../components/RecordsSection';
 
 interface UserStats {
   totalPredictions: number;
@@ -361,6 +362,9 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
             </p>
           </div>
         )}
+
+        {/* Records — advanced individual stats (football only, from UCL 25/26 onward). */}
+        <RecordsSection currentUserId={currentUser?.id} />
 
         {/* Statistiques Personnelles */}
         <section className="bg-white dark:bg-[rgb(58,58,58)] rounded-2xl shadow-2xl border border-neutral-200/50 dark:border-gray-600 overflow-hidden mb-8" style={{ boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
