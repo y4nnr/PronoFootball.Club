@@ -206,39 +206,6 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
     return `https://api.dicebear.com/7.x/avataaars/svg?seed=${userId}&backgroundColor=b6e3f4,c0aede,d1d4f9,ffd5dc,ffdfbf`;
   };
 
-  // Create streak leaderboards from existing data
-  const getStreakLeaderboards = () => {
-    if (!leaderboardData) return { pointsStreaks: [], exactScoreStreaks: [] };
-    
-    const pointsStreaks = [...leaderboardData.topPlayersByPoints]
-      .filter(user => user.stats.longestStreak > 0)
-      .sort((a, b) => b.stats.longestStreak - a.stats.longestStreak)
-      .slice(0, 10)
-      .map(user => ({
-        id: user.id,
-        name: user.name,
-        streak: user.stats.longestStreak,
-        avatar: user.avatar,
-        startDate: user.stats.longestStreakStart,
-        endDate: user.stats.longestStreakEnd
-      }));
-
-    const exactScoreStreaks = [...leaderboardData.topPlayersByPoints]
-      .filter(user => user.stats.exactScoreStreak > 0)
-      .sort((a, b) => b.stats.exactScoreStreak - a.stats.exactScoreStreak)
-      .slice(0, 10)
-      .map(user => ({
-        id: user.id,
-        name: user.name,
-        streak: user.stats.exactScoreStreak,
-        avatar: user.avatar,
-        startDate: user.stats.exactStreakStart,
-        endDate: user.stats.exactStreakEnd
-      }));
-
-    return { pointsStreaks, exactScoreStreaks };
-  };
-
   // Get competitions won leaderboard
   const getCompetitionsWonLeaderboard = () => {
     if (!leaderboardData) return [];
@@ -267,7 +234,6 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
       }));
   };
 
-  const { pointsStreaks, exactScoreStreaks } = getStreakLeaderboards();
   const competitionsWonLeaderboard = getCompetitionsWonLeaderboard();
 
   function formatAverage(num: number | string) {
@@ -725,29 +691,13 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                 }))
             )}
 
-            {/* Plus longue série de points */}
-            {renderRankingCard(
-              'Plus longue série de points',
-              `${sinceRecent} · Paris consécutifs avec des points`,
-              pointsStreaks.map(s => ({
-                id: s.id,
-                name: s.name,
-                detail: s.startDate ? `du ${formatShortDate(s.startDate)} au ${formatShortDate(s.endDate)}` : '',
-                value: s.streak,
-              }))
-            )}
-
-            {/* Plus longue série de scores exacts */}
-            {renderRankingCard(
-              'Plus longue série de scores exacts',
-              `${sinceRecent} · Scores exacts consécutifs`,
-              exactScoreStreaks.map(s => ({
-                id: s.id,
-                name: s.name,
-                detail: s.startDate ? `du ${formatShortDate(s.startDate)} au ${formatShortDate(s.endDate)}` : '',
-                value: s.streak,
-              }))
-            )}
+            {/* Game-by-game streak cards ("Plus longue série de points" and "Plus
+                longue série de scores exacts") were removed: many games of a given
+                day are played at the same time, so a game-by-game streak isn't a
+                meaningful record. Matchday-grouped runs live in the Records section
+                (leader / last place) instead. The underlying streak fields stay in
+                the leaderboard API because player profiles and user-rankings still
+                use them. */}
 
             {/* No-Show (Shooters) — "bad" rank palette (red/orange/yellow top-3). */}
             {renderRankingCard(
@@ -765,8 +715,10 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
               { rankColorScheme: 'bad' }
             )}
 
-            {/* Most Competitions Won */}
-            <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between lg:col-span-3">
+            {/* Most Competitions Won — full width of the section at every breakpoint:
+                its inner grid of winner cards needs the whole row to breathe, and
+                squeezing it into one column was cramping the winners on mobile. */}
+            <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between col-span-full">
               {/* Header Section */}
               <div className="bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-accent-dark-500 px-4 py-3">
                 <h3 className="text-gray-900 dark:text-gray-100 text-lg font-bold">
