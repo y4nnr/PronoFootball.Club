@@ -4,6 +4,7 @@ import { authOptions } from '../auth/[...nextauth]';
 import { prisma } from '../../../lib/prisma';
 import {
   RECORDS_SCOPE_START_DATE,
+  RECORDS_EXTENDED_SCOPE_START_DATE,
   computeRecords,
   type RecordsOutput,
 } from '../../../lib/records';
@@ -33,33 +34,39 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.json(cached.body);
     }
 
-    // Pull every in-scope competition, then its games / bets / competition-users
-    // in a few bulk queries. Everything downstream is in-memory computation.
-    const competitions = await prisma.competition.findMany({
+    // Pull two scopes:
+    //   1. Primary (CL 25/26+): drives every record except per-competition average.
+    //   2. Extended (Euro 2016+): drives bestCompetitionAverages only.
+    // We query by the wider date, then split by competition.startDate.
+    const extendedCompetitions = await prisma.competition.findMany({
       where: {
         sportType: 'FOOTBALL',
-        startDate: { gte: RECORDS_SCOPE_START_DATE },
+        startDate: { gte: RECORDS_EXTENDED_SCOPE_START_DATE },
       },
       select: { id: true, name: true, status: true, logo: true, startDate: true },
     });
-    if (competitions.length === 0) {
+    if (extendedCompetitions.length === 0) {
       const body = computeRecords({ games: [], bets: [], competitionUsers: [], competitions: [], users: [] });
       cached = { expiresAt: now + CACHE_TTL_MS, body };
       res.setHeader('Cache-Control', 'private, max-age=60');
       return res.json(body);
     }
-    const competitionIds = competitions.map(c => c.id);
 
     // Prisma stores status as a lowercase string on Competition (e.g. "active",
-    // "completed"), but we compare to 'COMPLETED' in the pure module. Normalize up.
-    const normalizedCompetitions = competitions.map(c => ({
+    // "completed"); the pure module compares to 'COMPLETED'. Normalize up.
+    const normalizedExtendedCompetitions = extendedCompetitions.map(c => ({
       ...c,
       status: (c.status || '').toUpperCase(),
     }));
+    const extendedCompetitionIds = normalizedExtendedCompetitions.map(c => c.id);
+    const primaryCompetitions = normalizedExtendedCompetitions.filter(
+      c => c.startDate >= RECORDS_SCOPE_START_DATE
+    );
+    const primaryCompetitionIdSet = new Set(primaryCompetitions.map(c => c.id));
 
-    const games = await prisma.game.findMany({
+    const extendedGames = await prisma.game.findMany({
       where: {
-        competitionId: { in: competitionIds },
+        competitionId: { in: extendedCompetitionIds },
         status: 'FINISHED',
         AND: [
           { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
@@ -79,28 +86,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       },
     });
 
-    if (games.length === 0) {
-      const body = computeRecords({ games: [], bets: [], competitionUsers: [], competitions: normalizedCompetitions, users: [] });
-      cached = { expiresAt: now + CACHE_TTL_MS, body };
-      res.setHeader('Cache-Control', 'private, max-age=60');
-      return res.json(body);
-    }
-
-    const gameIds = games.map(g => g.id);
-    const [bets, competitionUsers] = await Promise.all([
-      prisma.bet.findMany({
-        where: { gameId: { in: gameIds } },
-        select: { userId: true, gameId: true, points: true, score1: true, score2: true },
-      }),
+    const extendedGameIds = extendedGames.map(g => g.id);
+    const [extendedBets, extendedCompetitionUsers] = await Promise.all([
+      extendedGameIds.length > 0
+        ? prisma.bet.findMany({
+            where: { gameId: { in: extendedGameIds } },
+            select: { userId: true, gameId: true, points: true, score1: true, score2: true },
+          })
+        : Promise.resolve([]),
       prisma.competitionUser.findMany({
-        where: { competitionId: { in: competitionIds } },
+        where: { competitionId: { in: extendedCompetitionIds } },
         select: { userId: true, competitionId: true },
       }),
     ]);
 
     const userIdSet = new Set<string>();
-    bets.forEach(b => userIdSet.add(b.userId));
-    competitionUsers.forEach(cu => userIdSet.add(cu.userId));
+    extendedBets.forEach(b => userIdSet.add(b.userId));
+    extendedCompetitionUsers.forEach(cu => userIdSet.add(cu.userId));
     const userIds = Array.from(userIdSet);
     const users = userIds.length > 0
       ? await prisma.user.findMany({
@@ -109,25 +111,44 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         })
       : [];
 
+    // Shape extended-scope arrays.
+    const extendedGamesInput = extendedGames.map(g => ({
+      id: g.id,
+      competitionId: g.competitionId,
+      date: g.date,
+      // homeScore / awayScore are filtered non-null above, so the cast is safe.
+      homeScore: g.homeScore as number,
+      awayScore: g.awayScore as number,
+    }));
+    const extendedBetsInput = extendedBets.map(b => ({
+      userId: b.userId,
+      gameId: b.gameId,
+      points: b.points ?? 0,
+      score1: b.score1,
+      score2: b.score2,
+    }));
+
+    // Project to primary scope for all the other records.
+    const primaryGames = extendedGamesInput.filter(g => primaryCompetitionIdSet.has(g.competitionId));
+    const primaryGameIdSet = new Set(primaryGames.map(g => g.id));
+    const primaryBets = extendedBetsInput.filter(b => primaryGameIdSet.has(b.gameId));
+    const primaryCompetitionUsers = extendedCompetitionUsers.filter(
+      cu => primaryCompetitionIdSet.has(cu.competitionId)
+    );
+
     const body = computeRecords({
-      games: games.map(g => ({
-        id: g.id,
-        competitionId: g.competitionId,
-        date: g.date,
-        // homeScore / awayScore are filtered non-null above, so the `!` is safe.
-        homeScore: g.homeScore as number,
-        awayScore: g.awayScore as number,
-      })),
-      bets: bets.map(b => ({
-        userId: b.userId,
-        gameId: b.gameId,
-        points: b.points ?? 0,
-        score1: b.score1,
-        score2: b.score2,
-      })),
-      competitionUsers,
-      competitions: normalizedCompetitions,
+      games: primaryGames,
+      bets: primaryBets,
+      competitionUsers: primaryCompetitionUsers,
+      competitions: primaryCompetitions,
       users,
+      extendedScope: {
+        games: extendedGamesInput,
+        bets: extendedBetsInput,
+        competitionUsers: extendedCompetitionUsers,
+        competitions: normalizedExtendedCompetitions,
+        users,
+      },
     });
     cached = { expiresAt: now + CACHE_TTL_MS, body };
     res.setHeader('Cache-Control', 'private, max-age=60');

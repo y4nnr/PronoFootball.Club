@@ -56,7 +56,6 @@ interface CountRecord extends PlayerRef {
 interface AverageRecord extends PlayerRef {
   competition: CompetitionRef;
   points: number;
-  betsPlaced: number;
   gamesCount: number;
   average: number;
   rank: number;
@@ -214,7 +213,7 @@ const RecordsSection = memo((_props: Props) => {
           Records
         </h2>
         <p className="text-xs text-gray-600 dark:text-gray-300 mt-1 ml-12">
-          Stats individuelles avancées · football uniquement, à partir de la Ligue des Champions 25/26 · égalités partagées
+          Stats individuelles avancées · football uniquement · depuis la Ligue des Champions 25/26, sauf mention contraire · égalités partagées
         </p>
       </div>
 
@@ -377,8 +376,8 @@ const RecordsSection = memo((_props: Props) => {
               )} />
             </RecordCard>
 
-            {/* Record 10 — best competition averages */}
-            <RecordCard title="Meilleure moyenne par compétition" subtitle="Min. 50 % des matchs pariés" empty={data.bestCompetitionAverages.length === 0}>
+            {/* Record 10 — best competition averages (points per game, Euro 2016+) */}
+            <RecordCard title="Meilleure moyenne par compétition" subtitle="Points par match sur une compétition · depuis l'Euro 2016" empty={data.bestCompetitionAverages.length === 0}>
               <RowList items={data.bestCompetitionAverages} renderRow={r => (
                 <>
                   <RankBadge rank={r.rank} />
@@ -387,10 +386,10 @@ const RecordsSection = memo((_props: Props) => {
                     <div className="flex items-center gap-1 mt-0.5">
                       <CompetitionCell competition={r.competition} />
                       <span className="text-[10px] text-gray-400 dark:text-gray-500">·</span>
-                      <span className="text-[10px] text-gray-500 dark:text-gray-400">{r.points} pts / {r.betsPlaced} paris</span>
+                      <span className="text-[10px] text-gray-500 dark:text-gray-400">{r.points} pts / {r.gamesCount} match{r.gamesCount > 1 ? 's' : ''}</span>
                     </div>
                   </div>
-                  <Value>{r.average.toFixed(2)}/pari</Value>
+                  <Value>{r.average.toFixed(2)} pt/match</Value>
                 </>
               )} />
             </RecordCard>

@@ -19,6 +19,12 @@
  *  to widen or narrow the scope. */
 export const RECORDS_SCOPE_START_DATE = new Date('2025-09-15T00:00:00.000Z');
 
+/** Extended scope for the per-competition points-per-game record. Covers football
+ *  back to UEFA Euro 2016 (2016-06-10): totals per competition are reliable that
+ *  far back even though bet-level detail isn't, because missed games count as 0
+ *  and we divide by the competition's game count, not by bets placed. */
+export const RECORDS_EXTENDED_SCOPE_START_DATE = new Date('2016-01-01T00:00:00.000Z');
+
 // ---------- Input shapes --------------------------------------------------
 
 export interface RecordsInputGame {
@@ -62,6 +68,19 @@ export interface RecordsInput {
   competitionUsers: ReadonlyArray<RecordsInputCompetitionUser>;
   competitions: ReadonlyArray<RecordsInputCompetition>;
   users: ReadonlyArray<RecordsInputUser>;
+  /** Extended-scope data used ONLY by `bestCompetitionAverages` (points per game,
+   *  back to Euro 2016). Points come from `Bet.points` as stored, which already
+   *  includes any bonus the final ranking counts (e.g. final-winner picks are
+   *  written straight into `Bet.points` by `lib/award-final-winner-points.ts`),
+   *  so totals match "Historique des Compétitions". When omitted, that record
+   *  falls back to the primary-scope data. */
+  extendedScope?: {
+    games: ReadonlyArray<RecordsInputGame>;
+    bets: ReadonlyArray<RecordsInputBet>;
+    competitionUsers: ReadonlyArray<RecordsInputCompetitionUser>;
+    competitions: ReadonlyArray<RecordsInputCompetition>;
+    users: ReadonlyArray<RecordsInputUser>;
+  };
 }
 
 // ---------- Output shapes -------------------------------------------------
@@ -118,10 +137,15 @@ export interface DayExactRecord extends PlayerRef {
 
 export interface AverageRecord extends PlayerRef {
   competition: CompetitionRef;
+  /** Total points the user scored in this competition (sum of Bet.points — this
+   *  matches the final-ranking total shown in "Historique des Compétitions",
+   *  including the final-winner bonus if any). */
   points: number;
-  betsPlaced: number;
+  /** Number of in-scope games in the competition (FINISHED, non-placeholder).
+   *  Missed games naturally pull the average down since they aren't in `points`. */
   gamesCount: number;
-  average: number;       // points / betsPlaced
+  /** points / gamesCount */
+  average: number;
   rank: number;
 }
 
@@ -552,27 +576,66 @@ export function computeRecords(input: RecordsInput, now: Date = new Date()): Rec
   // by the first weeks of any competition, where a single winning bet shoots a player
   // several places up or down. Not a meaningful record once the standings settle.
 
-  // ---------- Record 10: best competition average --------------------------
-  // Per (userId, competitionId): points, bets, comp's games. Require bets >= 0.5 * games.
-  const averagesRaw: Array<{ userId: string; competitionId: string; points: number; betsPlaced: number; gamesCount: number; average: number }> = [];
-  for (const [competitionId, compGames] of Array.from(gamesByCompetition.entries())) {
-    const participants = usersByCompetition.get(competitionId) ?? new Set<string>();
-    const totalGames = compGames.length;
+  // ---------- Record 10: best competition average (points per game) --------
+  // Points per FINISHED game in a competition. Uses the extended scope (football
+  // since Euro 2016) when provided — totals per competition are reliable even
+  // when bet-level detail isn't, because missed games count as 0 against the
+  // competition's full game count. No threshold on bets placed.
+  // Points come from Bet.points as stored, which already includes the final-
+  // winner bonus (lib/award-final-winner-points.ts), so totals match
+  // "Historique des Compétitions".
+  const averageScope = input.extendedScope ?? {
+    games,
+    bets,
+    competitionUsers,
+    competitions,
+    users,
+  };
+  const averageCompetitionById = new Map(averageScope.competitions.map(c => [c.id, c]));
+  const averageUserById = new Map(averageScope.users.map(u => [u.id, u]));
+  const averageGamesByCompetition = new Map<string, number>();
+  const averageGameToCompetition = new Map<string, string>();
+  for (const g of averageScope.games) {
+    averageGamesByCompetition.set(g.competitionId, (averageGamesByCompetition.get(g.competitionId) ?? 0) + 1);
+    averageGameToCompetition.set(g.id, g.competitionId);
+  }
+  const averagePointsByUserCompetition = new Map<string, number>();
+  for (const b of averageScope.bets) {
+    const competitionId = averageGameToCompetition.get(b.gameId);
+    if (!competitionId) continue;
+    const key = `${b.userId}|${competitionId}`;
+    averagePointsByUserCompetition.set(key, (averagePointsByUserCompetition.get(key) ?? 0) + b.points);
+  }
+  const averageParticipantsByCompetition = new Map<string, Set<string>>();
+  for (const cu of averageScope.competitionUsers) {
+    const set = averageParticipantsByCompetition.get(cu.competitionId);
+    if (set) set.add(cu.userId);
+    else averageParticipantsByCompetition.set(cu.competitionId, new Set([cu.userId]));
+  }
+  const averageAsPlayerRef = (userId: string): PlayerRef => {
+    const u = averageUserById.get(userId);
+    return { userId, userName: u?.name ?? 'Inconnu', profilePictureUrl: u?.profilePictureUrl ?? null };
+  };
+  const averageAsCompetitionRef = (competitionId: string): CompetitionRef => {
+    const c = averageCompetitionById.get(competitionId);
+    return { id: competitionId, name: c?.name ?? 'Compétition', logo: c?.logo ?? null };
+  };
+
+  const averagesRaw: Array<{ userId: string; competitionId: string; points: number; gamesCount: number; average: number }> = [];
+  for (const [competitionId, totalGames] of Array.from(averageGamesByCompetition.entries())) {
     if (totalGames === 0) continue;
+    const participants = averageParticipantsByCompetition.get(competitionId) ?? new Set<string>();
     for (const uid of Array.from(participants)) {
-      const compBets = (betsByUserCompetition.get(`${uid}|${competitionId}`) ?? []);
-      const bets = compBets.length;
-      if (bets === 0) continue;
-      if (bets < 0.5 * totalGames) continue;
-      const points = compBets.reduce((s, b) => s + b.points, 0);
-      averagesRaw.push({ userId: uid, competitionId, points, betsPlaced: bets, gamesCount: totalGames, average: points / bets });
+      const points = averagePointsByUserCompetition.get(`${uid}|${competitionId}`) ?? 0;
+      averagesRaw.push({ userId: uid, competitionId, points, gamesCount: totalGames, average: points / totalGames });
     }
   }
   const bestCompetitionAverages: AverageRecord[] = topNWithTies(
     averagesRaw,
-    (a, b) => b.average - a.average,
+    // Primary: higher average. Tiebreak: more total points (so an 80/50 beats a 48/30 at 1.6/match).
+    (a, b) => b.average - a.average || b.points - a.points,
     5,
-  ).map(a => ({ ...asPlayerRef(a.userId), competition: asCompetitionRef(a.competitionId), points: a.points, betsPlaced: a.betsPlaced, gamesCount: a.gamesCount, average: a.average, rank: a.rank }));
+  ).map(a => ({ ...averageAsPlayerRef(a.userId), competition: averageAsCompetitionRef(a.competitionId), points: a.points, gamesCount: a.gamesCount, average: a.average, rank: a.rank }));
 
   // ---------- Record 11: forgotten bets ------------------------------------
   const forgottenRaw: Array<{ userId: string; competitionId: string; forgotten: number; gamesCount: number }> = [];

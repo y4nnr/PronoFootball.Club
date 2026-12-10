@@ -286,15 +286,74 @@ describe('computeRecords — bestCompetitionAverages', () => {
     { userId: 'u2', competitionId: 'c1' },
   ];
 
-  it('requires at least 50% of the competition games to be bet', () => {
+  it('is points per in-scope game of the competition, missed games counting as 0', () => {
+    // 10 games. u1 bets on 4 games with 3 pts each (12 pts, 6 missed = 0).
+    // u2 bets on 6 games with 2 pts each (12 pts, 4 missed = 0). Both average 12/10 = 1.2.
     const games = Array.from({ length: 10 }, (_, i) => g(`g${i}`, 'c1', `2025-10-${String(i + 1).padStart(2, '0')}T18:00:00Z`, 1, 0));
-    // u1 bets on 4 games (40 %) with high points — excluded. u2 bets on 6 games (60 %) — included.
     const bets = [
       ...Array.from({ length: 4 }, (_, i) => b('u1', `g${i}`, 3)),
       ...Array.from({ length: 6 }, (_, i) => b('u2', `g${i}`, 2)),
     ];
     const r = computeRecords(makeInput({ games, bets, competitions, users, competitionUsers }));
-    expect(r.bestCompetitionAverages).toHaveLength(1);
-    expect(r.bestCompetitionAverages[0]).toMatchObject({ userId: 'u2', betsPlaced: 6, average: 2 });
+    expect(r.bestCompetitionAverages).toHaveLength(2);
+    expect(r.bestCompetitionAverages[0]).toMatchObject({ points: 12, gamesCount: 10, average: 1.2, rank: 1 });
+    expect(r.bestCompetitionAverages[1]).toMatchObject({ points: 12, gamesCount: 10, average: 1.2, rank: 1 });
+  });
+
+  it('has no bets-placed threshold — a single bet still qualifies', () => {
+    // 10 games, u1 bets on only 1 with 3 pts → 3/10 = 0.3.
+    const games = Array.from({ length: 10 }, (_, i) => g(`g${i}`, 'c1', `2025-10-${String(i + 1).padStart(2, '0')}T18:00:00Z`, 1, 0));
+    const bets = [b('u1', 'g0', 3)];
+    const r = computeRecords(makeInput({ games, bets, competitions, users, competitionUsers }));
+    const u1 = r.bestCompetitionAverages.find(x => x.userId === 'u1');
+    expect(u1).toMatchObject({ points: 3, gamesCount: 10, average: 0.3 });
+  });
+
+  it('sums Bet.points for the total — any bonus already stored on bets flows through', () => {
+    // Simulates the final-winner bonus: it is written straight into Bet.points by
+    // lib/award-final-winner-points.ts, so a plain sum of bet.points already
+    // matches "Historique des Compétitions". Here one of u1's bets carries the
+    // 5-point bonus added on top of a correct outcome.
+    const games = [
+      g('g1', 'c1', '2025-10-01T18:00:00Z', 1, 0),
+      g('g2', 'c1', '2025-10-02T18:00:00Z', 1, 0),
+    ];
+    const bets = [
+      b('u1', 'g1', 3, 1, 0),      // exact
+      b('u1', 'g2', 1 + 5, 2, 0),  // correct outcome + final-winner bonus
+    ];
+    const r = computeRecords(makeInput({ games, bets, competitions, users, competitionUsers }));
+    const u1 = r.bestCompetitionAverages.find(x => x.userId === 'u1');
+    expect(u1).toMatchObject({ points: 9, gamesCount: 2, average: 4.5 });
+  });
+
+  it('uses the extended scope when provided — reaches competitions outside the primary cutoff', () => {
+    // Primary is empty (CL 25/26+). Extended holds Euro 2016 with one user.
+    // bestCompetitionAverages must still see them.
+    const euroComp = { id: 'euro16', name: 'UEFA Euro 2016', status: 'COMPLETED', logo: null, startDate: new Date('2016-06-10') };
+    const extendedGames = [
+      g('e1', 'euro16', '2016-06-10T18:00:00Z', 2, 1),
+      g('e2', 'euro16', '2016-06-11T18:00:00Z', 1, 1),
+    ];
+    const extendedBets = [
+      b('u1', 'e1', 3), b('u1', 'e2', 1),
+    ];
+    const r = computeRecords(makeInput({
+      games: [], bets: [], competitionUsers: [], competitions: [], users,
+      extendedScope: {
+        games: extendedGames,
+        bets: extendedBets,
+        competitionUsers: [{ userId: 'u1', competitionId: 'euro16' }],
+        competitions: [euroComp],
+        users,
+      },
+    }));
+    expect(r.bestCompetitionAverages[0]).toMatchObject({
+      userId: 'u1',
+      competition: { id: 'euro16', name: 'UEFA Euro 2016' },
+      points: 4,
+      gamesCount: 2,
+      average: 2,
+    });
   });
 });
