@@ -281,50 +281,94 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
   const formatShortDate = (d?: string) => d ? new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '';
 
   // Ranking card with the same look as the other "Statistiques Globales" cards
+  /**
+   * Compact top-N card matching the Records section's density: light card chrome,
+   * tight header, flat rows (rank badge · small avatar · name + sub-line · right
+   * value). No per-row bordered box. The current-user row gets a subtle shaded
+   * background + thin ring. Clickable rows (opts.onRowClick) get a hover effect;
+   * non-clickable rows stay flat (user rule).
+   */
   const renderRankingCard = (
     title: string,
     subtitle: string,
-    rows: Array<{ id: string; name: string; detail: string; value: number | string }>
-  ) => (
-    <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between">
-      <div className="bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-accent-dark-500 px-4 py-3">
-        <h3 className="text-gray-900 dark:text-gray-100 text-base font-bold">{title}</h3>
-        <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">{subtitle}</div>
-      </div>
-      <div className="p-4">
-        <div className="space-y-3">
+    rows: Array<{ id: string; name: string; detail: string; value: number | string }>,
+    opts?: {
+      rankColorScheme?: 'good' | 'bad';
+      onRowClick?: (row: { id: string; name: string }) => void;
+      /** Return extra JSX to render UNDER a given row (e.g. the breakdown panel). */
+      rowExtra?: (row: { id: string; name: string }, index: number) => React.ReactNode;
+    }
+  ) => {
+    const scheme = opts?.rankColorScheme ?? 'good';
+    const rankColor = (index: number) => {
+      const good = [
+        'bg-yellow-50 border-yellow-300 text-yellow-700 dark:bg-yellow-900/30 dark:border-yellow-600 dark:text-yellow-300',
+        'bg-gray-100 border-gray-300 text-gray-700 dark:bg-gray-800 dark:border-gray-500 dark:text-gray-300',
+        'bg-orange-50 border-orange-300 text-orange-700 dark:bg-orange-900/30 dark:border-orange-600 dark:text-orange-300',
+      ];
+      const bad = [
+        'bg-red-50 border-red-300 text-red-700 dark:bg-red-900/30 dark:border-red-600 dark:text-red-300',
+        'bg-orange-50 border-orange-300 text-orange-700 dark:bg-orange-900/30 dark:border-orange-600 dark:text-orange-300',
+        'bg-yellow-50 border-yellow-300 text-yellow-700 dark:bg-yellow-900/30 dark:border-yellow-600 dark:text-yellow-300',
+      ];
+      const palette = scheme === 'bad' ? bad : good;
+      return palette[index] ?? 'bg-gray-100 dark:bg-[rgb(40,40,40)] border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200';
+    };
+
+    return (
+      <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col">
+        <div className="bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-gray-600 px-4 py-3">
+          <h3 className="text-sm md:text-base font-bold text-gray-900 dark:text-gray-100">{title}</h3>
+          {subtitle && <p className="text-[11px] text-gray-600 dark:text-gray-400 mt-0.5">{subtitle}</p>}
+        </div>
+        <div className="p-3 flex-1">
           {loading ? (
             <div className="text-center py-4">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mx-auto"></div>
-              <p className="text-sm text-neutral-500 dark:text-gray-400 mt-2">{t('loading')}...</p>
+              <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary-600 mx-auto"></div>
+              <p className="text-xs text-neutral-500 dark:text-gray-400 mt-2">{t('loading')}...</p>
             </div>
           ) : rows.length > 0 ? (
-            rows.map((row, index) => (
-              <div key={row.id} className={`flex items-center justify-between p-3 rounded-xl border border-neutral-200/50 dark:border-gray-600 ${
-                row.id === currentUser.id ? "bg-blue-50 dark:!bg-[rgb(40,40,40)] ring-2 ring-blue-300 dark:ring-accent-dark-500 border-blue-300 dark:border-accent-dark-500" : "bg-white dark:bg-[rgb(58,58,58)]"
-              }`}>
-                <div className="flex items-center space-x-3">
-                  <span className={`text-lg font-medium mr-2 ${index === 0 ? 'text-yellow-500 dark:text-yellow-400' : index === 1 ? 'text-gray-400 dark:text-gray-500' : index === 2 ? 'text-orange-500 dark:text-orange-400' : 'text-gray-700 dark:text-gray-300'}`}>{index + 1}.</span>
-                  <img
-                    src={getUserAvatar(row.name)}
-                    alt={row.name}
-                    className="w-8 h-8 rounded-full object-cover border border-neutral-200 dark:border-gray-600 dark:bg-white dark:p-0.5"
-                  />
-                  <div>
-                    <span className="font-medium text-neutral-900 dark:text-gray-100">{row.name}</span>
-                    <p className="text-xs text-neutral-500 dark:text-gray-400">{row.detail}</p>
-                  </div>
-                </div>
-                <span className="font-semibold text-neutral-900 dark:text-gray-100">{row.value}</span>
-              </div>
-            ))
+            <ul className="space-y-1">
+              {rows.map((row, index) => {
+                const isCurrent = row.id === currentUser.id;
+                const clickable = !!opts?.onRowClick;
+                return (
+                  <React.Fragment key={row.id}>
+                    <li
+                      onClick={clickable ? () => opts!.onRowClick!(row) : undefined}
+                      title={clickable ? 'Voir le détail par compétition' : undefined}
+                      className={[
+                        'flex items-center gap-2 py-1 px-1 rounded-md',
+                        clickable ? 'cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700/40 transition-colors' : '',
+                        isCurrent ? 'bg-blue-50 dark:bg-blue-900/20 ring-1 ring-blue-300 dark:ring-accent-dark-500' : '',
+                      ].filter(Boolean).join(' ')}
+                    >
+                      <span className={`inline-flex items-center justify-center w-5 h-5 rounded-full border text-[10px] font-bold flex-shrink-0 ${rankColor(index)}`}>
+                        {index + 1}
+                      </span>
+                      <img
+                        src={getUserAvatar(row.name)}
+                        alt={row.name}
+                        className="w-6 h-6 rounded-full object-cover border border-gray-200 dark:border-transparent flex-shrink-0"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">{row.name}</div>
+                        <div className="text-[10px] text-gray-500 dark:text-gray-400 truncate">{row.detail}</div>
+                      </div>
+                      <span className="text-xs font-bold text-primary-700 dark:text-accent-dark-400 whitespace-nowrap">{row.value}</span>
+                    </li>
+                    {opts?.rowExtra && opts.rowExtra(row, index)}
+                  </React.Fragment>
+                );
+              })}
+            </ul>
           ) : (
-            <div className="text-center py-4 text-neutral-500 dark:text-gray-400">{t('stats.noDataAvailable')}</div>
+            <div className="text-center py-4 text-xs text-neutral-500 dark:text-gray-400">{t('stats.noDataAvailable')}</div>
           )}
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const handleUserClick = async (user: LeaderboardUser) => {
     if (expandedUserId === user.id) {
@@ -550,190 +594,91 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
             </div>
             </div>
           </div>
-          {/* Content Section */}
-          <div className="p-6">
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-            {/* Meilleurs Marqueurs */}
-            <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between">
-              {/* Header Section */}
-              <div className="bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-accent-dark-500 px-4 py-3">
-                <h3 className="text-gray-900 dark:text-gray-100 text-base font-bold">
-                  {t('stats.topPlayersAllTime')}
-                </h3>
-                <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  {sinceAllTime}
-                </div>
-              </div>
-              {/* Content Section */}
-              <div className="p-4">
-                <div className="space-y-3">
-                {loading ? (
-                  <div className="text-center py-4">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mx-auto"></div>
-                    <p className="text-sm text-neutral-500 dark:text-gray-400 mt-2">{t('loading')}...</p>
-                  </div>
-                ) : leaderboardData?.topPlayersByPoints ? (
-                  leaderboardData.topPlayersByPoints.slice(0, 10).map((player, index) => (
-                    <React.Fragment key={player.id}>
-                      <div
-                        className={"flex items-center justify-between p-3 rounded-xl border border-primary-300/60 dark:border-gray-600 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700" + 
-                          (expandedUserId === player.id ? " ring-2 ring-primary-400 dark:ring-accent-dark-500 bg-blue-100 dark:bg-[rgb(40,40,40)]" : "") +
-                          (player.id === currentUser.id ? " bg-blue-50 dark:!bg-[rgb(40,40,40)] ring-2 ring-blue-300 dark:ring-accent-dark-500 border-blue-300 dark:border-accent-dark-500" : " bg-white dark:bg-[rgb(58,58,58)]")}
-                        onClick={() => handleUserClick(player)}
-                        title="Voir le détail par compétition"
-                      >
-                        <div className="flex items-center space-x-3">
-                          <span className={`text-lg font-medium mr-2 ${index === 0 ? 'text-yellow-500 dark:text-yellow-400' : index === 1 ? 'text-gray-400 dark:text-gray-500' : index === 2 ? 'text-orange-500 dark:text-orange-400' : 'text-gray-700 dark:text-gray-300'}`}>{index + 1}.</span>
-                          <img 
-                            src={getUserAvatar(player.name)} 
-                            alt={player.name}
-                            className="w-8 h-8 rounded-full object-cover border border-neutral-200 dark:border-gray-600 dark:bg-white dark:p-0.5"
-                          />
-                          <div>
-                            <span className="font-medium text-neutral-900 dark:text-gray-100">{player.name}</span>
-                            <p className="text-xs text-neutral-500 dark:text-gray-400">{player.stats.totalPredictions} {t('stats.paris')}</p>
-                          </div>
+          {/* Content Section — grid breakpoints match the Records section below:
+              1 column on mobile, 2 on tablet, 3 on large screens. Compact rows
+              inside each card for density parity with Records. */}
+          <div className="p-4 md:p-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
+            {/* Meilleurs Marqueurs — clickable rows expand an inline per-competition breakdown. */}
+            {renderRankingCard(
+              t('stats.topPlayersAllTime'),
+              sinceAllTime,
+              (leaderboardData?.topPlayersByPoints ?? []).slice(0, 10).map(player => ({
+                id: player.id,
+                name: player.name,
+                detail: `${player.stats.totalPredictions} ${t('stats.paris')}`,
+                value: `${player.stats.totalPoints} pts`,
+              })),
+              {
+                onRowClick: (row) => {
+                  const p = (leaderboardData?.topPlayersByPoints ?? []).find(x => x.id === row.id);
+                  if (p) handleUserClick(p);
+                },
+                rowExtra: (row) => (
+                  expandedUserId === row.id ? (
+                    <li className="list-none">
+                      <div className="mt-1 mb-1 p-3 bg-neutral-50 dark:bg-[rgb(40,40,40)] border border-neutral-200/50 dark:border-gray-600 rounded-lg">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-xs font-medium text-neutral-600 dark:text-gray-300">
+                            {t('pointsBreakdownByCompetition') || 'Points breakdown by competition'}
+                          </span>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); setExpandedUserId(null); }}
+                            className="text-neutral-400 dark:text-gray-500 hover:text-neutral-600 dark:hover:text-gray-300 transition-colors"
+                          >
+                            <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                          </button>
                         </div>
-                        <span className="font-semibold text-neutral-900 dark:text-gray-100">{player.stats.totalPoints} <span className="hidden md:inline">{t('stats.points').toLowerCase()}</span></span>
+                        {breakdownLoading ? (
+                          <div className="text-center py-1">
+                            <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-neutral-400 mx-auto"></div>
+                          </div>
+                        ) : breakdown && breakdown.length > 0 ? (
+                          <div className="space-y-1">
+                            {breakdown.map((item, bi) => (
+                              <div key={bi} className="flex items-center justify-between text-xs">
+                                <span className="text-neutral-600 dark:text-gray-300 truncate pr-2">{item.competition}</span>
+                                <span className="font-semibold text-neutral-900 dark:text-gray-100">{item.total_points} pts</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="text-center py-1 text-neutral-500 dark:text-gray-400 text-xs">Aucune donnée</div>
+                        )}
                       </div>
-                      
-                      {/* Inline Breakdown - Only for this specific player */}
-                      {expandedUserId === player.id && (
-                        <div className="mt-2 p-3 bg-neutral-50 dark:bg-[rgb(40,40,40)] border border-neutral-200/50 dark:border-gray-600 rounded-lg">
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs font-medium text-neutral-600 dark:text-gray-300">
-                              {t('pointsBreakdownByCompetition') || 'Points breakdown by competition'}
-                            </span>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setExpandedUserId(null);
-                              }}
-                              className="text-neutral-400 dark:text-gray-500 hover:text-neutral-600 dark:hover:text-gray-300 transition-colors"
-                            >
-                              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                              </svg>
-                            </button>
-                          </div>
-                          {breakdownLoading ? (
-                            <div className="text-center py-1">
-                              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-neutral-400 mx-auto"></div>
-                            </div>
-                          ) : breakdown && breakdown.length > 0 ? (
-                            <div className="space-y-1">
-                              {breakdown.map((item, breakdownIndex) => (
-                                <div key={breakdownIndex} className="flex items-center justify-between text-xs">
-                                  <span className="text-neutral-600 dark:text-gray-300 truncate pr-2">{item.competition}</span>
-                                  <span className="font-semibold text-neutral-900 dark:text-gray-100">{item.total_points} pts</span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="text-center py-1 text-neutral-500 dark:text-gray-400 text-xs">Aucune donnée</div>
-                          )}
-                        </div>
-                      )}
-                    </React.Fragment>
-                  ))
-                ) : (
-                  <div className="text-center py-4 text-neutral-500 dark:text-gray-400">{t('stats.noDataAvailable')}</div>
-                )}
-                </div>
-              </div>
-            </div>
+                    </li>
+                  ) : null
+                ),
+              }
+            )}
 
             {/* Meilleure Moyenne par Pari */}
-            <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between">
-              {/* Header Section */}
-              <div className="bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-accent-dark-500 px-4 py-3">
-                <h3 className="text-gray-900 dark:text-gray-100 text-base font-bold">
-                  Meilleure Moyenne par Pari
-                </h3>
-                <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  {sinceRecent} · Min. 50 paris placés
-                </div>
-              </div>
-              {/* Content Section */}
-              <div className="p-4">
-                <div className="space-y-3">
-                {loading ? (
-                  <div className="text-center py-4">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mx-auto"></div>
-                    <p className="text-sm text-neutral-500 dark:text-gray-400 mt-2">{t('loading')}...</p>
-                  </div>
-                ) : leaderboardData?.topPlayersByAverage?.length ? (
-                  leaderboardData.topPlayersByAverage.slice(0, 10).map((player, index) => (
-                    <div key={player.id} className={`flex items-center justify-between p-3 rounded-xl border border-primary-300/60 dark:border-gray-600 ${
-                      player.id === currentUser.id ? "bg-blue-50 dark:!bg-[rgb(40,40,40)] ring-2 ring-blue-300 dark:ring-accent-dark-500 border-blue-300 dark:border-accent-dark-500" : "bg-white dark:bg-[rgb(58,58,58)]"
-                    }`}>
-                      <div className="flex items-center space-x-3">
-                        <span className={`text-lg font-medium mr-2 ${index === 0 ? 'text-yellow-500 dark:text-yellow-400' : index === 1 ? 'text-gray-400 dark:text-gray-500' : index === 2 ? 'text-orange-500 dark:text-orange-400' : 'text-gray-700 dark:text-gray-300'}`}>{index + 1}.</span>
-                        <img 
-                          src={getUserAvatar(player.name)} 
-                          alt={player.name}
-                          className="w-8 h-8 rounded-full object-cover border border-neutral-200 dark:border-gray-600 dark:bg-white dark:p-0.5"
-                        />
-                        <div>
-                          <span className="font-medium text-neutral-900 dark:text-gray-100">{player.name}</span>
-                          <p className="text-xs text-neutral-500 dark:text-gray-400">{(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} {t('stats.paris')}</p>
-                        </div>
-                      </div>
-                      <span className="font-semibold text-neutral-900 dark:text-gray-100">{formatAverage(player.averagePoints ?? 0)}</span>
-                    </div>
-                  ))
-                ) : (
-                  <div className="text-center py-4 text-neutral-500 dark:text-gray-400">{t('stats.noDataAvailable')}</div>
-                )}
-                </div>
-              </div>
-            </div>
+            {renderRankingCard(
+              'Meilleure Moyenne par Pari',
+              `${sinceRecent} · Min. 50 paris placés`,
+              (leaderboardData?.topPlayersByAverage ?? []).slice(0, 10).map(player => ({
+                id: player.id,
+                name: player.name,
+                detail: `${(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} ${t('stats.paris')}`,
+                value: formatAverage(player.averagePoints ?? 0),
+              }))
+            )}
 
             {/* Meilleure Moyenne par Match */}
-            <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between">
-              {/* Header Section */}
-              <div className="bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-accent-dark-500 px-4 py-3">
-                <h3 className="text-gray-900 dark:text-gray-100 text-base font-bold">
-                  Meilleure Moyenne par Match
-                </h3>
-                <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  {sinceAllTime} · Min. 50 matchs terminés
-                </div>
-              </div>
-              {/* Content Section */}
-              <div className="p-4">
-                <div className="space-y-3">
-                {loading ? (
-                  <div className="text-center py-4">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mx-auto"></div>
-                    <p className="text-sm text-neutral-500 dark:text-gray-400 mt-2">{t('loading')}...</p>
-                  </div>
-                ) : leaderboardData?.topPlayersByAveragePerGame && leaderboardData.topPlayersByAveragePerGame.length > 0 ? (
-                  leaderboardData.topPlayersByAveragePerGame.slice(0, 10).map((player: LeaderboardUser & { averagePerGame?: number; stats?: { totalFinishedGames?: number } }, index: number) => (
-                    <div key={player.id} className={`flex items-center justify-between p-3 rounded-xl border border-primary-300/60 dark:border-gray-600 ${
-                      player.id === currentUser.id ? "bg-blue-50 dark:!bg-[rgb(40,40,40)] ring-2 ring-blue-300 dark:ring-accent-dark-500 border-blue-300 dark:border-accent-dark-500" : "bg-white dark:bg-[rgb(58,58,58)]"
-                    }`}>
-                      <div className="flex items-center space-x-3">
-                        <span className={`text-lg font-medium mr-2 ${index === 0 ? 'text-yellow-500 dark:text-yellow-400' : index === 1 ? 'text-gray-400 dark:text-gray-500' : index === 2 ? 'text-orange-500 dark:text-orange-400' : 'text-gray-700 dark:text-gray-300'}`}>{index + 1}.</span>
-                        <img 
-                          src={getUserAvatar(player.name)} 
-                          alt={player.name}
-                          className="w-8 h-8 rounded-full object-cover border border-neutral-200 dark:border-gray-600 dark:bg-white dark:p-0.5"
-                        />
-                        <div>
-                          <span className="font-medium text-neutral-900 dark:text-gray-100">{player.name}</span>
-                          <p className="text-xs text-neutral-500 dark:text-gray-400">{(player.stats as any)?.totalFinishedGames ?? 0} {t('stats.games')}</p>
-                        </div>
-                      </div>
-                      <span className="font-semibold text-neutral-900 dark:text-gray-100">{formatAverage((player as any).averagePerGame ?? 0)}</span>
-                    </div>
-                  ))
-                ) : (
-                  <div className="text-center py-4 text-neutral-500 dark:text-gray-400">{t('stats.noDataAvailable')}</div>
-                )}
-                </div>
-              </div>
-            </div>
+            {renderRankingCard(
+              'Meilleure Moyenne par Match',
+              `${sinceAllTime} · Min. 50 matchs terminés`,
+              ((leaderboardData?.topPlayersByAveragePerGame ?? []) as Array<LeaderboardUser & { averagePerGame?: number; stats?: { totalFinishedGames?: number } }>)
+                .slice(0, 10)
+                .map(player => ({
+                  id: player.id,
+                  name: player.name,
+                  detail: `${(player.stats as any)?.totalFinishedGames ?? 0} ${t('stats.games')}`,
+                  value: formatAverage((player as any).averagePerGame ?? 0),
+                }))
+            )}
 
             {/* Total Bons Résultats = 1-N-2 + exact scores */}
             {renderRankingCard(
@@ -746,107 +691,39 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                   id: player.id,
                   name: player.name,
                   detail: `${(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} ${t('stats.paris')}`,
-                  value: player.stats.goodResults || 0
+                  value: player.stats.goodResults || 0,
                 }))
             )}
 
             {/* Total 1-N-2 Corrects */}
-            <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between">
-              {/* Header Section */}
-              <div className="bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-accent-dark-500 px-4 py-3">
-                <h3 className="text-gray-900 dark:text-gray-100 text-base font-bold">
-                  Total 1-N-2 Corrects
-                </h3>
-                <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  {sinceRecent} · Paris à 1 point
-                </div>
-              </div>
-              {/* Content Section */}
-              <div className="p-4">
-                <div className="space-y-3">
-                {loading ? (
-                  <div className="text-center py-4">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mx-auto"></div>
-                    <p className="text-sm text-neutral-500 dark:text-gray-400 mt-2">{t('loading')}...</p>
-                  </div>
-                ) : leaderboardData?.topPlayersByPoints ? (
-                  [...leaderboardData.topPlayersByPoints]
-                    .sort((a, b) => (b.stats.correctOutcomes || 0) - (a.stats.correctOutcomes || 0))
-                    .slice(0, 10)
-                    .map((player, index) => (
-                      <div key={player.id} className={`flex items-center justify-between p-3 rounded-xl border border-neutral-200/50 dark:border-gray-600 ${
-                        player.id === currentUser.id ? "bg-blue-50 dark:!bg-[rgb(40,40,40)] ring-2 ring-blue-300 dark:ring-accent-dark-500 border-blue-300 dark:border-accent-dark-500" : "bg-white dark:bg-[rgb(58,58,58)]"
-                      }`}>
-                        <div className="flex items-center space-x-3">
-                          <span className={`text-lg font-medium mr-2 ${index === 0 ? 'text-yellow-500 dark:text-yellow-400' : index === 1 ? 'text-gray-400 dark:text-gray-500' : index === 2 ? 'text-orange-500 dark:text-orange-400' : 'text-gray-700 dark:text-gray-300'}`}>{index + 1}.</span>
-                          <img 
-                            src={getUserAvatar(player.name)} 
-                            alt={player.name}
-                            className="w-8 h-8 rounded-full object-cover border border-neutral-200 dark:border-gray-600 dark:bg-white dark:p-0.5"
-                          />
-                          <div>
-                            <span className="font-medium text-neutral-900 dark:text-gray-100">{player.name}</span>
-                            <p className="text-xs text-neutral-500 dark:text-gray-400">{(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} {t('stats.paris')}</p>
-                          </div>
-                        </div>
-                        <span className="font-semibold text-neutral-900 dark:text-gray-100">{player.stats.correctOutcomes || 0}</span>
-                      </div>
-                    ))
-                ) : (
-                  <div className="text-center py-4 text-neutral-500 dark:text-gray-400">{t('stats.noDataAvailable')}</div>
-                )}
-                </div>
-              </div>
-            </div>
+            {renderRankingCard(
+              'Total 1-N-2 Corrects',
+              `${sinceRecent} · Paris à 1 point`,
+              [...(leaderboardData?.topPlayersByPoints ?? [])]
+                .sort((a, b) => (b.stats.correctOutcomes || 0) - (a.stats.correctOutcomes || 0))
+                .slice(0, 10)
+                .map(player => ({
+                  id: player.id,
+                  name: player.name,
+                  detail: `${(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} ${t('stats.paris')}`,
+                  value: player.stats.correctOutcomes || 0,
+                }))
+            )}
 
             {/* Most Exact Scores */}
-            <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between">
-              {/* Header Section */}
-              <div className="bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-accent-dark-500 px-4 py-3">
-                <h3 className="text-gray-900 dark:text-gray-100 text-base font-bold">
-                  {t('stats.mostExactScores')}
-                </h3>
-                <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  {sinceRecent}
-                </div>
-              </div>
-              {/* Content Section */}
-              <div className="p-4">
-                <div className="space-y-3">
-                {loading ? (
-                  <div className="text-center py-4">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mx-auto"></div>
-                    <p className="text-sm text-neutral-500 dark:text-gray-400 mt-2">{t('loading')}...</p>
-                  </div>
-                ) : leaderboardData?.topPlayersByPoints ? (
-                  [...leaderboardData.topPlayersByPoints]
-                    .sort((a, b) => (b.stats.exactScores || 0) - (a.stats.exactScores || 0))
-                    .slice(0, 10)
-                    .map((player, index) => (
-                      <div key={player.id} className={`flex items-center justify-between p-3 rounded-xl border border-neutral-200/50 dark:border-gray-600 ${
-                        player.id === currentUser.id ? "bg-blue-50 dark:!bg-[rgb(40,40,40)] ring-2 ring-blue-300 dark:ring-accent-dark-500 border-blue-300 dark:border-accent-dark-500" : "bg-white dark:bg-[rgb(58,58,58)]"
-                      }`}>
-                        <div className="flex items-center space-x-3">
-                          <span className={`text-lg font-medium mr-2 ${index === 0 ? 'text-yellow-500 dark:text-yellow-400' : index === 1 ? 'text-gray-400 dark:text-gray-500' : index === 2 ? 'text-orange-500 dark:text-orange-400' : 'text-gray-700 dark:text-gray-300'}`}>{index + 1}.</span>
-                          <img 
-                            src={getUserAvatar(player.name)} 
-                            alt={player.name}
-                            className="w-8 h-8 rounded-full object-cover border border-neutral-200 dark:border-gray-600 dark:bg-white dark:p-0.5"
-                          />
-                          <div>
-                            <span className="font-medium text-neutral-900 dark:text-gray-100">{player.name}</span>
-                            <p className="text-xs text-neutral-500 dark:text-gray-400">{(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} {t('stats.paris')}</p>
-                          </div>
-                        </div>
-                        <span className="font-semibold text-neutral-900 dark:text-gray-100">{player.stats.exactScores || 0}</span>
-                      </div>
-                    ))
-                ) : (
-                  <div className="text-center py-4 text-neutral-500 dark:text-gray-400">{t('stats.noDataAvailable')}</div>
-                )}
-                </div>
-              </div>
-            </div>
+            {renderRankingCard(
+              t('stats.mostExactScores'),
+              sinceRecent,
+              [...(leaderboardData?.topPlayersByPoints ?? [])]
+                .sort((a, b) => (b.stats.exactScores || 0) - (a.stats.exactScores || 0))
+                .slice(0, 10)
+                .map(player => ({
+                  id: player.id,
+                  name: player.name,
+                  detail: `${(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} ${t('stats.paris')}`,
+                  value: player.stats.exactScores || 0,
+                }))
+            )}
 
             {/* Plus longue série de points */}
             {renderRankingCard(
@@ -856,7 +733,7 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                 id: s.id,
                 name: s.name,
                 detail: s.startDate ? `du ${formatShortDate(s.startDate)} au ${formatShortDate(s.endDate)}` : '',
-                value: s.streak
+                value: s.streak,
               }))
             )}
 
@@ -868,58 +745,25 @@ export default function Stats({ currentUser }: { currentUser: LeaderboardUser })
                 id: s.id,
                 name: s.name,
                 detail: s.startDate ? `du ${formatShortDate(s.startDate)} au ${formatShortDate(s.endDate)}` : '',
-                value: s.streak
+                value: s.streak,
               }))
             )}
 
-            {/* No-Show (Shooters) */}
-            <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between">
-              {/* Header Section */}
-              <div className="bg-gradient-to-br from-primary-100 to-primary-200 dark:from-[rgb(40,40,40)] dark:to-[rgb(40,40,40)] border-b border-gray-300 dark:border-accent-dark-500 px-4 py-3">
-                <h3 className="text-gray-900 dark:text-gray-100 text-base font-bold">
-                  No-Show (Shooters)
-                </h3>
-                <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  {sinceRecent}
-                </div>
-              </div>
-              {/* Content Section */}
-              <div className="p-4">
-                <div className="space-y-3">
-                {loading ? (
-                  <div className="text-center py-4">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mx-auto"></div>
-                    <p className="text-sm text-neutral-500 dark:text-gray-400 mt-2">{t('loading')}...</p>
-                  </div>
-                ) : leaderboardData?.topPlayersByPoints ? (
-                  [...leaderboardData.topPlayersByPoints]
-                    .sort((a, b) => (b.stats.forgottenBets || 0) - (a.stats.forgottenBets || 0))
-                    .slice(0, 10)
-                    .map((player, index) => (
-                      <div key={player.id} className={`flex items-center justify-between p-3 rounded-xl border border-neutral-200/50 dark:border-gray-600 ${
-                        player.id === currentUser.id ? "bg-blue-50 dark:!bg-[rgb(40,40,40)] ring-2 ring-blue-300 dark:ring-accent-dark-500 border-blue-300 dark:border-accent-dark-500" : "bg-white dark:bg-[rgb(58,58,58)]"
-                      }`}>
-                        <div className="flex items-center space-x-3">
-                          <span className={`text-lg font-medium mr-2 ${index === 0 ? 'text-red-500 dark:text-red-400' : index === 1 ? 'text-orange-500 dark:text-orange-400' : index === 2 ? 'text-yellow-500 dark:text-yellow-400' : 'text-gray-700 dark:text-gray-300'}`}>{index + 1}.</span>
-                          <img 
-                            src={getUserAvatar(player.name)} 
-                            alt={player.name}
-                            className="w-8 h-8 rounded-full object-cover border border-neutral-200 dark:border-gray-600 dark:bg-white dark:p-0.5"
-                          />
-                          <div>
-                            <span className="font-medium text-neutral-900 dark:text-gray-100">{player.name}</span>
-                            <p className="text-xs text-neutral-500 dark:text-gray-400">{(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} {t('stats.paris')}</p>
-                          </div>
-                        </div>
-                        <span className="font-semibold text-neutral-900 dark:text-gray-100">{player.stats.forgottenBets || 0}</span>
-                      </div>
-                    ))
-                ) : (
-                  <div className="text-center py-4 text-neutral-500 dark:text-gray-400">{t('stats.noDataAvailable')}</div>
-                )}
-                </div>
-              </div>
-            </div>
+            {/* No-Show (Shooters) — "bad" rank palette (red/orange/yellow top-3). */}
+            {renderRankingCard(
+              'No-Show (Shooters)',
+              sinceRecent,
+              [...(leaderboardData?.topPlayersByPoints ?? [])]
+                .sort((a, b) => (b.stats.forgottenBets || 0) - (a.stats.forgottenBets || 0))
+                .slice(0, 10)
+                .map(player => ({
+                  id: player.id,
+                  name: player.name,
+                  detail: `${(player.stats as any)?.totalPredictionsRecent ?? player.stats.totalPredictions} ${t('stats.paris')}`,
+                  value: player.stats.forgottenBets || 0,
+                })),
+              { rankColorScheme: 'bad' }
+            )}
 
             {/* Most Competitions Won */}
             <div className="bg-white dark:bg-[rgb(58,58,58)] border-2 border-gray-300 dark:border-gray-600 rounded-xl shadow-lg dark:shadow-dark-modern-lg overflow-hidden flex flex-col justify-between lg:col-span-3">
