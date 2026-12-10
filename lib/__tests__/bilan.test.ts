@@ -384,30 +384,48 @@ describe('computeBilan — awards', () => {
     expect(chasseur.nominees).toEqual([]); // all three predicted H, nobody D
   });
 
-  it('Prono le plus fou tiebreaks a shared total goals by the biggest |home−away| diff', () => {
+  it('Prono le plus fou ranks by (total goals desc, diff desc) — unique winner', () => {
     const inp = makeInput({
-      users: [u('u1', 'A'), u('u2', 'B'), u('u3', 'C')],
+      users: [u('u1', 'A'), u('u2', 'B'), u('u3', 'C'), u('u4', 'D'), u('u5', 'E')],
       competitions: [c('cf', 'CL', '2026-01-01', '2026-06-01', 'COMPLETED')],
       games: [
         g('g1', 'cf', '2026-01-10', 0, 0),
         g('g2', 'cf', '2026-01-11', 0, 0),
         g('g3', 'cf', '2026-01-12', 0, 0),
+        g('g4', 'cf', '2026-01-13', 0, 0),
+        g('g5', 'cf', '2026-01-14', 0, 0),
       ],
       bets: [
         b('u1', 'g1', 0, 4, 3), // 7 goals, diff 1
         b('u2', 'g2', 0, 6, 1), // 7 goals, diff 5
         b('u3', 'g3', 0, 7, 0), // 7 goals, diff 7
+        b('u4', 'g4', 0, 6, 0), // 6 goals, diff 6
+        b('u5', 'g5', 0, 5, 1), // 6 goals, diff 4
       ],
     });
     const out = computeBilan(inp);
     const prono = out.awards.find(a => a.id === 'prono-fou')!;
-    // All tied at 7 goals → share rank 1, but C (7-0) comes first in the
-    // list, then B (6-1), then A (4-3).
-    expect(prono.nominees.map(n => [n.userName, n.value])).toEqual([
-      ['C', '7 buts · 7-0'],
-      ['B', '7 buts · 6-1'],
-      ['A', '7 buts · 4-3'],
+    // Rank by (tot desc, diff desc), each step increments rank → no ties here.
+    expect(prono.nominees.map(n => [n.userName, n.value, n.rank])).toEqual([
+      ['C', '7 buts · 7-0', 1],
+      ['B', '7 buts · 6-1', 2],
+      ['A', '7 buts · 4-3', 3],
+      ['D', '6 buts · 6-0', 4],
     ]);
+  });
+
+  it('Prono le plus fou still shares rank when total AND diff both match', () => {
+    const inp = makeInput({
+      users: [u('u1', 'A'), u('u2', 'B')],
+      competitions: [c('cf', 'CL', '2026-01-01', '2026-06-01', 'COMPLETED')],
+      games: [g('g1', 'cf', '2026-01-10', 0, 0), g('g2', 'cf', '2026-01-11', 0, 0)],
+      bets: [
+        b('u1', 'g1', 0, 4, 3),  // 7 goals, diff 1
+        b('u2', 'g2', 0, 4, 3),  // 7 goals, diff 1
+      ],
+    });
+    const out = computeBilan(inp);
+    const prono = out.awards.find(a => a.id === 'prono-fou')!;
     expect(prono.nominees.every(n => n.rank === 1)).toBe(true);
   });
 

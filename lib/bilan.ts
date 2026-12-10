@@ -743,11 +743,11 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     return out;
   };
 
-  /** Variant that sorts by a primary key, uses a secondary key as a silent
-   *  tie-break (only for ordering; ties on the PRIMARY still share rank). Used
-   *  for "Prono le plus fou" to put the most-lopsided score first within a
-   *  tie — a 7-0 reads louder than a 4-3 at the same total. */
-  const topNWithSecondarySort = <T,>(
+  /** Sort by primary then secondary, with the SECONDARY counting towards the
+   *  rank (two items share rank only if BOTH keys match). Used for "Prono le
+   *  plus fou", where the ceremony needs one single winner — a 7-0 beats a
+   *  6-1 beats a 4-3 even when they share the same total-goals number. */
+  const topNWithUniqueRank = <T,>(
     items: T[],
     primary: (x: T) => number,
     secondary: (x: T) => number,
@@ -761,18 +761,21 @@ function computeAwards(ctx: AwardsCtx): Award[] {
       return mul * (secondary(a) - secondary(b));
     });
     const out: Array<T & { rank: number }> = [];
-    let lastKey: number | null = null;
+    let lastP: number | null = null;
+    let lastS: number | null = null;
     let rank = 0;
     let placed = 0;
     for (const item of sorted) {
-      const k = primary(item);
-      if (lastKey === null || k !== lastKey) {
+      const p = primary(item);
+      const s = secondary(item);
+      if (lastP === null || p !== lastP || s !== lastS) {
         rank = placed + 1;
       }
       if (rank > n) break;
       out.push(Object.assign({}, item, { rank }));
       placed++;
-      lastKey = k;
+      lastP = p;
+      lastS = s;
     }
     return out;
   };
@@ -785,9 +788,11 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     return s.length % 2 === 1 ? s[m] : (s[m - 1] + s[m]) / 2;
   };
 
-  // --- 1. Prono le plus fou — biggest total-goals prediction.
-  // Tied totals? More-lopsided score goes first (7-0 before 4-3): makes for a
-  // louder ceremony reveal. Ties on the primary (total goals) still share rank.
+  // --- 1. Prono le plus fou — biggest total-goals prediction, then biggest
+  // |home − away| diff as a tie-break on RANK (not just order), so the
+  // ceremony has a clear winner: 7-0 ranks 1, 6-1 ranks 2, 4-3 ranks 3 even
+  // though all three share 7 total goals. Only a bet with the exact same
+  // (tot, diff) would share rank, which is rare enough to be fine.
   const pronoFouPool = perUser
     .filter(u => u.maxGoalsBet !== null)
     .map(u => ({
@@ -796,7 +801,7 @@ function computeAwards(ctx: AwardsCtx): Award[] {
       tot: u.maxGoalsBet!.tot,
       diff: u.maxGoalsBet!.diff,
     }));
-  const pronoFou = topNWithSecondarySort(
+  const pronoFou = topNWithUniqueRank(
     pronoFouPool, p => p.tot, p => p.diff, 'desc', 4,
   ).map(p => asNom(p.userId, `${p.tot} buts · ${p.label}`, p.tot, p.rank));
 
