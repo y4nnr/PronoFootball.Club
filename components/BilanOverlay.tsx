@@ -1,18 +1,20 @@
 /**
- * BilanOverlay — Spotify-Wrapped / Instagram-Stories-style recap player.
+ * BilanOverlay — tap-driven, Instagram-stories-style recap player.
  *
- * Shape (Instagram Stories):
- *   • Opens as a full-screen modal portaled into document.body.
- *   • Thin segmented progress bars at the very top (one segment per slide).
- *   • Header row below the bars: Toopil logo avatar + "Le Bilan <year>" +
- *     elapsed label on the left, pause/play + mute + X on the right.
- *   • Tap zones: left 1/3 of the card = previous, right 2/3 = next.
- *     Press-and-hold anywhere pauses and HIDES the header chrome.
- *   • Desktop: round chevron buttons outside the card + arrow keys + space
- *     (pause). Esc or swipe-down closes.
- *   • Reveal step is award-only. Podiums and "ton année" play straight through.
- *   • First slide is still "Commencer" so audio can autoplay after a user
- *     gesture; it looks like a story slide (not a start screen).
+ * Model (Task 16d):
+ *   • Every slide is tap-driven. Right third = forward, left third = back.
+ *     Swipe-down closes. No timer-based auto-advance, no press-hold pause.
+ *   • Progress bar shows position only: past + current = full white, future
+ *     segments stay dim.
+ *   • A small pulsing hint pill appears about 2 s after a slide's entrance
+ *     animation:
+ *       - On award slides (before reveal) → "👆 Touchez pour révéler le gagnant".
+ *       - Everywhere else (except the start slide, which has its own
+ *         Commencer button) → "👆 Touchez pour continuer".
+ *       - On an award slide after the reveal, the continuer hint appears 2 s
+ *         after the reveal tap.
+ *   • Audio stays on the same crossfade logic: anthem for most of the deck,
+ *     ceremony track for the trophies ceremony + awards.
  *
  * Mounts both from the dashboard banner (as a client-side modal) and from the
  * /bilan/[year] page (as a page-level overlay that returns to /dashboard on
@@ -44,64 +46,50 @@ type SlideKind =
   | 'outro';
 
 type Slide =
-  | { kind: 'intro-start'; dur: number }
-  | { kind: 'competitions'; dur: number }
-  | { kind: 'numbers'; dur: number }
-  | { kind: 'podium-completed'; dur: number; podium: CompetitionPodium }
-  | { kind: 'king'; dur: number }
-  | { kind: 'most-points-day'; dur: number }
-  | { kind: 'best-day-average'; dur: number }
-  | { kind: 'festival'; dur: number }
-  | { kind: 'nobody-right'; dur: number }
-  | { kind: 'scores'; dur: number }
-  | { kind: 'ceremony-intro'; dur: number }
-  | { kind: 'award'; dur: number; award: Award }
-  | { kind: 'podium-inprogress'; dur: number; podium: CompetitionPodium }
-  | { kind: 'personal'; dur: number; personal: PersonalBilan }
-  | { kind: 'outro'; dur: number };
+  | { kind: 'intro-start' }
+  | { kind: 'competitions' }
+  | { kind: 'numbers' }
+  | { kind: 'podium-completed'; podium: CompetitionPodium }
+  | { kind: 'king' }
+  | { kind: 'most-points-day' }
+  | { kind: 'best-day-average' }
+  | { kind: 'festival' }
+  | { kind: 'nobody-right' }
+  | { kind: 'scores' }
+  | { kind: 'ceremony-intro' }
+  | { kind: 'award'; award: Award }
+  | { kind: 'podium-inprogress'; podium: CompetitionPodium }
+  | { kind: 'personal'; personal: PersonalBilan }
+  | { kind: 'outro' };
 
-// Target durations tuned so text has time to be read (shorter than IG stories
-// which are 7 s fixed — reading fewer lines is quicker here).
 function buildSlides(data: BilanOutput, me: PersonalBilan | null): Slide[] {
   const s: Slide[] = [];
-  s.push({ kind: 'intro-start', dur: 0 /* waits for the "Commencer" tap */ });
-  if (data.competitions.length > 0) s.push({ kind: 'competitions', dur: 7 });
-  s.push({ kind: 'numbers', dur: 8 });
+  s.push({ kind: 'intro-start' });
+  if (data.competitions.length > 0) s.push({ kind: 'competitions' });
+  s.push({ kind: 'numbers' });
   for (const p of data.podiums) {
     if (p.entries.length === 0) continue;
-    s.push({ kind: 'podium-completed', dur: 9, podium: p });
+    s.push({ kind: 'podium-completed', podium: p });
   }
-  if (data.kingOfYear.length > 0) s.push({ kind: 'king', dur: 8 });
-  if (data.mostPointsInADay.length > 0) s.push({ kind: 'most-points-day', dur: 7 });
-  if (data.bestDayAverage.length > 0) s.push({ kind: 'best-day-average', dur: 9 });
-  if (data.festival.length > 0) s.push({ kind: 'festival', dur: 7 });
-  if (data.nobodyRightCount > 0) s.push({ kind: 'nobody-right', dur: 11 });
-  if (data.topBetScore.count > 0 || data.topActualScore.count > 0) s.push({ kind: 'scores', dur: 9 });
+  if (data.kingOfYear.length > 0) s.push({ kind: 'king' });
+  if (data.mostPointsInADay.length > 0) s.push({ kind: 'most-points-day' });
+  if (data.bestDayAverage.length > 0) s.push({ kind: 'best-day-average' });
+  if (data.festival.length > 0) s.push({ kind: 'festival' });
+  if (data.nobodyRightCount > 0) s.push({ kind: 'nobody-right' });
+  if (data.topBetScore.count > 0 || data.topActualScore.count > 0) s.push({ kind: 'scores' });
   if (data.awards.some(a => a.nominees.length > 0)) {
-    s.push({ kind: 'ceremony-intro', dur: 4 });
+    s.push({ kind: 'ceremony-intro' });
     for (const award of data.awards) {
       if (award.nominees.length === 0) continue;
-      // The slide holds at the reveal point; the full-segment budget is just
-      // the FILLING time before the reveal pill appears + the reveal animation.
-      s.push({ kind: 'award', dur: 999, award });
+      s.push({ kind: 'award', award });
     }
   }
   if (data.inProgressPodium && data.inProgressPodium.entries.length > 0) {
-    s.push({ kind: 'podium-inprogress', dur: 9, podium: data.inProgressPodium });
+    s.push({ kind: 'podium-inprogress', podium: data.inProgressPodium });
   }
-  if (me) s.push({ kind: 'personal', dur: 10, personal: me });
-  s.push({ kind: 'outro', dur: 7 });
+  if (me) s.push({ kind: 'personal', personal: me });
+  s.push({ kind: 'outro' });
   return s;
-}
-
-// Progress-bar budget (seconds). Award slides pause here and resume after the
-// reveal tap, so the SEGMENT shown to the viewer fills over this many seconds
-// of visible time, not the slide's `dur` (which may be 999).
-function fillBudget(slide: Slide): number {
-  if (slide.kind === 'award') return 5.5;          // nominees fade-in time
-  if (slide.kind === 'nobody-right') return 11;
-  if (slide.kind === 'intro-start') return Infinity; // never auto-advances
-  return slide.dur;
 }
 
 // --- Public component ----------------------------------------------------
@@ -114,7 +102,8 @@ export default function BilanOverlay({
   year: number;
   onClose: () => void;
   /** 'dashboard' keeps the original page visible behind a dark blur
-   *  (modal over dashboard); 'dark' paints a plain black backdrop. */
+   *  (modal over dashboard, desktop only); 'dark' paints a plain black
+   *  backdrop. Mobile is always solid #000. */
   backdrop?: 'dashboard' | 'dark';
 }) {
   const { data: session } = useSession();
@@ -184,69 +173,42 @@ export default function BilanOverlay({
 function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOutput; me: PersonalBilan | null; onClose: () => void }) {
   const slides = useMemo(() => buildSlides(data, me), [data, me]);
   const [index, setIndex] = useState(0);
-  const [elapsed, setElapsed] = useState(0);   // 0..1 within current slide
-  const [paused, setPaused] = useState(false); // user press-and-hold
   const [awardRevealed, setAwardRevealed] = useState(false);
   const [muted, setMuted] = useState(false);
   const [started, setStarted] = useState(false); // becomes true after "Commencer"
-  const [holding, setHolding] = useState(false); // used to hide chrome while holding
-  const lastFrameRef = useRef<number | null>(null);
-  const touchStart = useRef<{ x: number; y: number; t: number; holdTimer: number } | null>(null);
+  // The hint pill appears ~2 s after a slide's entrance animation finishes.
+  // Timer restarts on index or awardRevealed change.
+  const [showHint, setShowHint] = useState(false);
+  const touchStart = useRef<{ x: number; y: number; t: number } | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
 
   const slide = slides[index] ?? slides[0];
   const total = slides.length;
   const isAward = slide.kind === 'award';
   const isStart = slide.kind === 'intro-start';
-  const budget = fillBudget(slide);
 
   // Reset per-slide state when index changes.
   useEffect(() => {
-    setElapsed(0);
     setAwardRevealed(false);
-    lastFrameRef.current = null;
   }, [index]);
 
-  // When the player is "started", the first-slide (intro-start) still has
-  // `dur = 0` and `budget = Infinity` so it stays visible until the viewer
-  // taps Commencer — which also increments `index` to 1.
-
-  // Visible-time ticker.
+  // Pulsing hint timer.
   useEffect(() => {
-    let raf = 0;
-    const tick = (t: number) => {
-      if (lastFrameRef.current == null) lastFrameRef.current = t;
-      const dt = (t - lastFrameRef.current) / 1000;
-      lastFrameRef.current = t;
-      if (!paused && !isStart) {
-        setElapsed(e => {
-          // Award slides pause their segment-fill at 1 if the winner hasn't
-          // been revealed yet. After the reveal they resume filling with a
-          // short tail (REVEAL_TAIL seconds) and then auto-advance.
-          if (isAward) {
-            if (!awardRevealed) return Math.min(1, e + dt / budget);
-            const total = budget + REVEAL_TAIL;
-            return Math.min(1, e + dt / total);
-          }
-          return Math.min(1, e + dt / budget);
-        });
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [paused, isAward, isStart, awardRevealed, budget]);
+    setShowHint(false);
+    if (isStart) return; // start slide has its own Commencer button
+    const t = window.setTimeout(() => setShowHint(true), 2000);
+    return () => window.clearTimeout(t);
+  }, [index, awardRevealed, isStart]);
 
   const advance = useCallback(() => setIndex(i => Math.min(i + 1, total - 1)), [total]);
   const back = useCallback(() => setIndex(i => Math.max(i - 1, 0)), []);
 
-  // Auto-advance when a segment fills — for awards, only once revealed.
-  useEffect(() => {
-    if (elapsed >= 1) {
-      if (isAward && !awardRevealed) return;
-      if (index < total - 1) advance();
-    }
-  }, [elapsed, isAward, awardRevealed, advance, index, total]);
+  const tapRight = useCallback(() => {
+    if (isStart) { setStarted(true); advance(); return; }
+    if (isAward && !awardRevealed) { setAwardRevealed(true); return; }
+    if (index < total - 1) advance();
+    else onClose();
+  }, [isStart, isAward, awardRevealed, index, total, advance, onClose]);
 
   // Keyboard controls.
   useEffect(() => {
@@ -254,44 +216,29 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
       if (e.key === 'ArrowRight') { tapRight(); }
       else if (e.key === 'ArrowLeft') { back(); }
       else if (e.key === 'Escape') { onClose(); }
-      else if (e.key === ' ') { e.preventDefault(); setPaused(p => !p); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slide, awardRevealed, index, total]);
+  }, [tapRight, back, onClose]);
 
-  const tapRight = () => {
-    if (isStart) { setStarted(true); advance(); return; }
-    if (isAward && !awardRevealed) { setAwardRevealed(true); return; }
-    if (index < total - 1) advance();
-    else onClose();
-  };
-
-  // Pointer handling: left-third = back, right = forward, press-and-hold = pause,
-  // swipe-down = close.
+  // Pointer handling: left-third = back, right two-thirds = forward,
+  // swipe-down = close. No press-and-hold logic.
   const onPointerDown = (e: React.PointerEvent) => {
     if (isStart) return; // the big Commencer button handles taps itself
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    const timer = window.setTimeout(() => { setHolding(true); setPaused(true); }, 220);
-    touchStart.current = { x: e.clientX, y: e.clientY, t: performance.now(), holdTimer: timer };
+    touchStart.current = { x: e.clientX, y: e.clientY, t: performance.now() };
   };
   const onPointerUp = (e: React.PointerEvent) => {
     const start = touchStart.current;
-    setPaused(false); setHolding(false);
     if (!start) return;
-    clearTimeout(start.holdTimer);
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
     const moved = Math.abs(dx) + Math.abs(dy) > 10;
-    const held = performance.now() - start.t > 220;
     if (moved) {
-      // swipe down closes
       if (dy > 80 && Math.abs(dy) > Math.abs(dx)) onClose();
-    } else if (!held) {
+    } else {
       const xInCard = e.clientX - rect.left;
-      // Left third = back; right two-thirds = forward (Instagram behaviour).
       if (xInCard < rect.width / 3) back();
       else tapRight();
     }
@@ -301,6 +248,10 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   // Music: fade between anthem and award-ceremonies tracks.
   const inCeremony = slide.kind === 'ceremony-intro' || isAward;
   useMusic({ ceremony: inCeremony, muted, armed: started });
+
+  const hintText = isAward && !awardRevealed
+    ? '👆 Touchez pour révéler le gagnant'
+    : '👆 Touchez pour continuer';
 
   return (
     <>
@@ -316,11 +267,9 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
         <CloseIcon />
       </button>
 
-      {/* Instagram-style framing wrapper.
-          Mobile: vertical flex — thin top black strip (safe area + 8px),
-          the card filling the middle, bottom black strip (safe area + 60px)
-          hosting a muted "toopil.app" caption where IG shows its message bar.
-          Desktop: centres the 9:16 card in the viewport. */}
+      {/* Instagram-style framing wrapper. Mobile: thin top strip (safe area
+          + 8 px), the card filling the middle, bottom strip (safe area + 60
+          px) with a muted toopil.app caption. Desktop: centred 9:16 card. */}
       <div className="absolute inset-0 flex flex-col md:items-center md:justify-center z-10">
         <div
           className="md:hidden flex-shrink-0 w-full"
@@ -333,28 +282,21 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
           className="bilan-card"
           onPointerDown={onPointerDown}
           onPointerUp={onPointerUp}
-          onPointerCancel={() => { setPaused(false); setHolding(false); touchStart.current = null; }}
+          onPointerCancel={() => { touchStart.current = null; }}
         >
           <BackgroundBlobs />
 
           {/* Subtle dark top gradient so chrome stays readable on every slide. */}
           <div
-            className="absolute inset-x-0 top-0 h-[90px] z-20 pointer-events-none transition-opacity duration-200"
-            style={{
-              opacity: holding ? 0 : 1,
-              background: 'linear-gradient(to bottom, rgba(0,0,0,0.55), rgba(0,0,0,0))',
-            }}
+            className="absolute inset-x-0 top-0 h-[90px] z-20 pointer-events-none"
+            style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.55), rgba(0,0,0,0))' }}
             aria-hidden
           />
 
-          {/* Instagram-style chrome — inside the card, over its top edge.
-              Hidden while holding to pause. */}
-          <div
-            className="absolute inset-x-0 top-0 z-30 transition-opacity duration-200"
-            style={{ opacity: holding ? 0 : 1 }}
-          >
+          {/* Instagram-style chrome — inside the card, over its top edge. */}
+          <div className="absolute inset-x-0 top-0 z-30">
             <div className="px-2 pt-2">
-              <ProgressBars count={total} index={index} progress={elapsed} />
+              <ProgressBars count={total} index={index} />
             </div>
             <StoryHeader
               year={year}
@@ -374,18 +316,13 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
             />
           </div>
 
-          {/* Reveal pill — only on award slides, only until the tap fires. */}
-          {isAward && !awardRevealed && elapsed >= 0.98 && (
+          {/* Pulsing hint pill. Reveal prompt on awards until revealed; the
+              "Touchez pour continuer" hint everywhere else (never on start). */}
+          {showHint && !isStart && (
             <div className="absolute left-0 right-0 bottom-6 z-20 grid place-items-center pointer-events-none">
               <div className="px-5 py-3 rounded-full bg-white text-[#0d0f0e] font-extrabold text-sm animate-pulse shadow-lg">
-                👆 Touchez pour révéler le gagnant
+                {hintText}
               </div>
-            </div>
-          )}
-
-          {paused && !isStart && (
-            <div className="absolute inset-0 grid place-items-center z-20 pointer-events-none">
-              <div className="text-6xl opacity-40">⏸</div>
             </div>
           )}
         </div>
@@ -401,23 +338,20 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   );
 }
 
-const REVEAL_TAIL = 2.5; // extra seconds after the winner reveal before auto-advance
-
 // --- Header pieces -------------------------------------------------------
 
-const ProgressBars = memo(function ProgressBars({ count, index, progress }: { count: number; index: number; progress: number }) {
-  // h-[3px] on the row so segments have a non-zero content height (the padding
-  // sits on the outer wrapper). Done segments read full, the current one fills
-  // over time, future ones empty.
+const ProgressBars = memo(function ProgressBars({ count, index }: { count: number; index: number }) {
+  // Position-only: past + current segments fill; future segments stay dim.
+  // No time-based fill.
   return (
     <div className="flex gap-[3px] h-[3px]" aria-hidden>
       {Array.from({ length: count }, (_, i) => {
-        const p = i < index ? 1 : i === index ? progress : 0;
+        const active = i <= index;
         return (
           <div key={i} className="flex-1 rounded-full overflow-hidden" style={{ background: 'rgba(255,255,255,0.35)' }}>
             <div
               className="h-full bg-white rounded-full"
-              style={{ width: `${Math.round(p * 100)}%`, transition: 'width 60ms linear' }}
+              style={{ width: active ? '100%' : '0%' }}
             />
           </div>
         );
@@ -496,6 +430,20 @@ function BackgroundBlobs() {
   );
 }
 
+// Reusable section title — bigger, bolder than the old pill, always green
+// unless `accent="gold"` is passed. Used everywhere except on award headers.
+function SectionTitle({ children, accent = 'green' }: { children: React.ReactNode; accent?: 'green' | 'gold' }) {
+  const color = accent === 'gold' ? 'text-[#F5C542]' : 'text-[#34d399]';
+  return (
+    <div
+      className={`font-extrabold uppercase leading-tight ${color}`}
+      style={{ fontSize: 'clamp(22px, 7.3vw, 30px)', letterSpacing: '0.08em' }}
+    >
+      {children}
+    </div>
+  );
+}
+
 // --- Music ---------------------------------------------------------------
 
 function useMusic({ ceremony, muted, armed }: { ceremony: boolean; muted: boolean; armed: boolean }) {
@@ -552,10 +500,8 @@ function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: S
     case 'competitions':
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <div className="text-xs sm:text-sm font-semibold tracking-[0.3em] uppercase text-[#34d399] mb-4">
-            {data.competitions.length} compétitions en {year}
-          </div>
-          <div className="grid grid-cols-2 gap-3 w-full max-w-sm">
+          <SectionTitle>{data.competitions.length} compétitions en {year}</SectionTitle>
+          <div className="grid grid-cols-2 gap-3 w-full max-w-sm mt-5">
             {data.competitions.map(c => (
               <div key={c.id} className="rounded-2xl bg-white/5 border border-white/10 p-4 flex flex-col items-center gap-2 animate-[fadeInUp_0.6s_both]">
                 {c.logo ? (
@@ -572,10 +518,8 @@ function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: S
     case 'numbers':
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <div className="text-xs sm:text-sm font-semibold tracking-[0.3em] uppercase text-[#34d399] mb-4">
-            L'année en chiffres
-          </div>
-          <div className="grid grid-cols-2 gap-3 w-full max-w-sm">
+          <SectionTitle>L'année en chiffres</SectionTitle>
+          <div className="grid grid-cols-2 gap-3 w-full max-w-sm mt-5">
             <Stat n={data.numbers.matches} label="matchs" />
             <Stat n={data.numbers.bets} label="pronos" />
             <Stat n={data.numbers.points} label="points" />
@@ -591,10 +535,10 @@ function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: S
       const [first, second, third] = data.kingOfYear;
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <div className="text-xs sm:text-sm font-semibold tracking-[0.3em] uppercase text-[#34d399] mb-3">
-            Le roi de l'année {year}
+          <SectionTitle>Le roi de l'année {year}</SectionTitle>
+          <div className="mt-4">
+            <Avatar name={first.userName} url={first.profilePictureUrl} size={160} glow />
           </div>
-          <Avatar name={first.userName} url={first.profilePictureUrl} size={160} glow />
           <div className="font-black text-4xl sm:text-5xl mt-4">👑 {first.userName}</div>
           <div className="mt-3 text-base sm:text-lg opacity-85">
             <b className="text-[#34d399]">{first.points}</b> points · <b className="text-[#F5C542]">{first.toopils}</b> toopils
@@ -622,10 +566,10 @@ function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: S
       const d = data.mostPointsInADay[0];
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <div className="text-xs sm:text-sm font-semibold tracking-[0.3em] uppercase text-[#34d399] mb-3">
-            Le plus de points en un jour
+          <SectionTitle>Le plus de points en un jour</SectionTitle>
+          <div className="mt-4">
+            <Avatar name={d.userName} url={d.profilePictureUrl} size={140} glow />
           </div>
-          <Avatar name={d.userName} url={d.profilePictureUrl} size={140} glow />
           <div className="font-black text-5xl sm:text-6xl mt-4">
             <span className="text-[#34d399]">{d.points}</span> points
           </div>
@@ -639,10 +583,8 @@ function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: S
       const [one, ...rest] = data.bestDayAverage;
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <div className="text-xs sm:text-sm font-semibold tracking-[0.3em] uppercase text-[#34d399] mb-1">
-            La meilleure journée
-          </div>
-          <div className="text-xs sm:text-sm opacity-70 mb-3">le plus de points par match (min. 5 matchs)</div>
+          <SectionTitle>La meilleure journée</SectionTitle>
+          <div className="text-xs sm:text-sm opacity-70 mt-1 mb-3">le plus de points par match (min. 5 matchs)</div>
           <Avatar name={one.userName} url={one.profilePictureUrl} size={130} glow />
           <div className="font-black text-5xl sm:text-6xl mt-4">
             <span className="text-[#34d399]">{formatFloatFr(one.average)}</span> pt/match
@@ -663,10 +605,8 @@ function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: S
     case 'festival':
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <div className="text-xs sm:text-sm font-semibold tracking-[0.3em] uppercase text-[#34d399] mb-3">
-            Le festival de buts
-          </div>
-          <div className="text-xl sm:text-2xl font-extrabold mb-4">Les matchs les plus fous de {year}</div>
+          <SectionTitle>Le festival de buts</SectionTitle>
+          <div className="text-xl sm:text-2xl font-extrabold mt-2 mb-4">Les matchs les plus fous de {year}</div>
           <div className="flex flex-col gap-3 w-full max-w-sm">
             {data.festival.map((m, i) => (
               <div key={i} className="rounded-2xl bg-white/5 border border-white/10 p-3 flex items-center justify-center gap-3 animate-[fadeInUp_0.6s_both]">
@@ -689,16 +629,16 @@ function SlideRenderer({ slide, data, awardRevealed, year, onStart }: { slide: S
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <div className="w-full max-w-sm">
-            <div className="text-[10px] sm:text-xs font-semibold tracking-[0.3em] uppercase text-[#34d399]">Le prono le plus joué</div>
-            <div className="font-black text-7xl sm:text-8xl mt-2">{data.topBetScore.label}</div>
+            <SectionTitle>Le prono le plus joué</SectionTitle>
+            <div className="font-black text-7xl sm:text-8xl mt-3">{data.topBetScore.label}</div>
             <div className="mt-2 text-sm opacity-80">
               pronostiqué <b className="text-[#34d399]">{data.topBetScore.count}</b> fois en {year}
             </div>
           </div>
           <div className="w-3/4 h-px bg-white/15 my-6" />
           <div className="w-full max-w-sm">
-            <div className="text-[10px] sm:text-xs font-semibold tracking-[0.3em] uppercase text-[#F5C542]">Le score final le plus fréquent</div>
-            <div className="font-black text-7xl sm:text-8xl mt-2 text-[#F5C542]">{data.topActualScore.label}</div>
+            <SectionTitle accent="gold">Le score final le plus fréquent</SectionTitle>
+            <div className="font-black text-7xl sm:text-8xl mt-3 text-[#F5C542]">{data.topActualScore.label}</div>
             <div className="mt-2 text-sm opacity-80">
               <b>{data.topActualScore.count}</b> matchs sur {data.numbers.matches} ont fini sur ce score
             </div>
@@ -742,8 +682,6 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
   const second = podium.entries.filter(e => e.position === 2);
   const third = podium.entries.filter(e => e.position === 3);
   const tieAtFirst = first.length > 1;
-  // No reveal step: everything shows straight through, with each tier fading
-  // in from the lowest to the highest to keep the hero shot on #1.
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
       {podium.competition.logo ? (
@@ -751,11 +689,11 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
       ) : (
         <div className="w-20 h-20 bg-white/10 rounded-xl grid place-items-center text-3xl mb-3">🏆</div>
       )}
-      <div className="text-xs sm:text-sm font-semibold tracking-[0.3em] uppercase text-[#34d399]">
+      <SectionTitle>
         {podium.competition.name}{inProgress ? ' · en cours' : ''}
-      </div>
+      </SectionTitle>
       <div className="mt-6 flex items-end justify-center gap-4 w-full max-w-sm">
-        <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: 'fadeInUp 0.6s 1.4s both' }}>
+        <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: 'fadeInUp 0.6s 0.8s both' }}>
           {second.map(p => (
             <div key={p.userId} className="flex flex-col items-center">
               <div className="text-xl font-extrabold text-[#F5C542]">2</div>
@@ -777,7 +715,7 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
           ))}
           <div className="w-full h-24 mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/70 to-transparent" />
         </div>
-        <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: 'fadeInUp 0.6s 2.0s both' }}>
+        <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: 'fadeInUp 0.6s 1.2s both' }}>
           {third.map(p => (
             <div key={p.userId} className="flex flex-col items-center">
               <div className="text-xl font-extrabold text-[#F5C542]">3</div>
@@ -825,14 +763,22 @@ function AwardSlide({ award, revealed }: { award: Award; revealed: boolean }) {
             )}
           </div>
         ) : (
-          // Nominees appear bottom-up, staggered, so the segment and the
-          // slide fill at the same pace. Values reveal 0.3s after the face.
-          <div className="grid grid-cols-2 gap-3 pt-2">
+          // 2×2 nominees grid. Each cell has fixed-height slots for avatar,
+          // name and value so rows stay aligned even when one name wraps.
+          <div className="grid grid-cols-2 gap-x-3 gap-y-4 pt-2">
             {award.nominees.slice(0, 4).map((n, i) => (
-              <div key={n.userId} className="flex flex-col items-center" style={{ animation: `fadeInUp 0.5s ${0.4 + i * 0.6}s both` }}>
-                <Avatar name={n.userName} url={n.profilePictureUrl} size={64} />
-                <div className="mt-1 font-extrabold text-sm">{n.userName}</div>
-                <div className="text-sm font-bold text-[#34d399]" style={{ animation: `fadeInUp 0.4s ${0.7 + i * 0.6}s both` }}>
+              <div
+                key={n.userId}
+                className="flex flex-col items-center"
+                style={{ animation: `fadeInUp 0.5s ${0.3 + i * 0.15}s both` }}
+              >
+                <div className="h-16 flex items-center">
+                  <Avatar name={n.userName} url={n.profilePictureUrl} size={64} />
+                </div>
+                <div className="mt-2 h-10 flex items-center justify-center font-extrabold text-sm leading-tight text-center">
+                  {n.userName}
+                </div>
+                <div className="h-5 flex items-center text-sm font-bold text-[#34d399]">
                   {n.value}
                 </div>
               </div>
@@ -847,10 +793,10 @@ function AwardSlide({ award, revealed }: { award: Award; revealed: boolean }) {
 function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: number }) {
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
-      <div className="text-xs sm:text-sm font-semibold tracking-[0.3em] uppercase text-[#34d399] mb-3">
-        Ton année {year}
+      <SectionTitle>Ton année {year}</SectionTitle>
+      <div className="mt-4">
+        <Avatar name={personal.userName} url={personal.profilePictureUrl} size={110} glow />
       </div>
-      <Avatar name={personal.userName} url={personal.profilePictureUrl} size={110} glow />
       <div className="mt-3 font-extrabold text-2xl">{personal.userName}</div>
       <div className="mt-4 grid grid-cols-2 gap-3 w-full max-w-sm">
         <SmallStat n={personal.points} label="points" />
@@ -884,26 +830,38 @@ function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: numb
 }
 
 function NobodyRightSlide({ data }: { data: BilanOutput }) {
-  // The chips cross the card on a looped CSS animation — the player thread
-  // never touches React state while they fly.
   const chips = data.nobodyRightGames;
-  const sides = useMemo<Array<'l' | 'r' | 't' | 'b'>>(() => {
-    const out: Array<'l' | 'r' | 't' | 'b'> = [];
+  // Deterministic pseudorandom side/axis/offset assignment so re-renders don't
+  // shuffle the trajectories. Each chip gets a side ('l' | 'r' | 't' | 'b'),
+  // a perpendicular-axis offset in percent, a duration in seconds (10–16s)
+  // and a staggered animation-delay so the first few appear immediately and
+  // more keep arriving over the slide's lifetime.
+  const trajectories = useMemo(() => {
+    const sides: Array<'l' | 'r' | 't' | 'b'> = ['l', 'r', 't', 'b'];
+    const out: Array<{ side: 'l' | 'r' | 't' | 'b'; cross: number; duration: number; delay: number }> = [];
     let seed = 7;
+    const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     for (let i = 0; i < chips.length; i++) {
-      seed = (seed * 16807) % 2147483647;
-      const s = seed % 4;
-      out.push(s === 0 ? 'l' : s === 1 ? 'r' : s === 2 ? 't' : 'b');
+      const side = sides[Math.floor(rand() * sides.length)];
+      // Horizontal movers (l, r) get a vertical offset between 10% and 80%.
+      // Vertical movers (t, b) get a horizontal offset in the same range.
+      const cross = 10 + rand() * 70;
+      const duration = 10 + rand() * 6;        // 10 – 16 s
+      // Stagger: the whole set appears across the first ~12 s, then loops
+      // (animation-iteration-count is infinite).
+      const delay = i * 0.33;
+      out.push({ side, cross, duration, delay });
     }
     return out;
   }, [chips.length]);
+
   return (
     <div className="h-full relative overflow-hidden">
       {chips.map((m, i) => (
-        <FlyChip key={i} match={m} delay={0.4 + i * 0.14} side={sides[i]} />
+        <FlyChip key={i} match={m} trajectory={trajectories[i]} />
       ))}
       <div className="absolute inset-0 grid place-items-center pointer-events-none">
-        <div className="bg-[#0d0f0e] rounded-3xl px-6 py-6 text-center shadow-[0_0_80px_40px_rgba(13,15,14,0.85)] animate-[popIn_0.5s_both]">
+        <div className="bg-[#0d0f0e] rounded-3xl px-6 py-6 text-center shadow-[0_0_80px_40px_rgba(13,15,14,0.85)] animate-[popIn_0.5s_both] max-w-[85%]">
           <div className="font-black text-7xl sm:text-8xl text-[#F5C542] leading-none">{data.nobodyRightCount}</div>
           <div className="mt-2 text-lg sm:text-xl font-extrabold leading-tight">
             matchs où personne<br />n'a trouvé le bon résultat
@@ -915,31 +873,35 @@ function NobodyRightSlide({ data }: { data: BilanOutput }) {
   );
 }
 
-function FlyChip({ match, delay, side }: { match: { homeTeamName: string; homeTeamLogo: string | null; awayTeamName: string; awayTeamLogo: string | null; homeScore: number; awayScore: number }; delay: number; side: 'l' | 'r' | 't' | 'b' }) {
-  const dir = {
-    l: { from: '-80vw 20vh', to: '80vw 40vh' },
-    r: { from: '80vw 50vh', to: '-80vw 70vh' },
-    t: { from: '10vw -40vh', to: '-10vw 80vh' },
-    b: { from: '-10vw 80vh', to: '10vw -40vh' },
-  }[side];
+function FlyChip({
+  match,
+  trajectory,
+}: {
+  match: { homeTeamName: string; homeTeamLogo: string | null; awayTeamName: string; awayTeamLogo: string | null; homeScore: number; awayScore: number };
+  trajectory: { side: 'l' | 'r' | 't' | 'b'; cross: number; duration: number; delay: number };
+}) {
+  const { side, cross, duration, delay } = trajectory;
+  const horizontal = side === 'l' || side === 'r';
+  // Anchor the chip at one edge of the card and let the keyframes translate it
+  // all the way across. Horizontal movers anchor top:<cross>%, left:0 and
+  // translate(X). Vertical movers anchor left:<cross>%, top:0 and translate(Y).
+  const style: React.CSSProperties = horizontal
+    ? { top: `${cross}%`, left: 0 }
+    : { left: `${cross}%`, top: 0 };
   return (
     <div
-      className="absolute left-1/2 top-0 flex items-center gap-2 bg-black/80 border border-white/10 rounded-full px-3 py-2 whitespace-nowrap font-bold text-xs sm:text-sm"
-      style={{ animation: `fly-${side} 3.6s ${delay}s linear forwards`, willChange: 'transform' }}
+      className="absolute flex items-center gap-2 bg-black/80 border border-white/10 rounded-full px-3 py-2 whitespace-nowrap font-bold text-xs sm:text-sm"
+      style={{
+        ...style,
+        animation: `bilan-fly-${side} ${duration}s ${delay}s linear infinite`,
+        willChange: 'transform, opacity',
+      }}
     >
       <TeamLogo name={match.homeTeamName} logo={match.homeTeamLogo} small />
       <span>{match.homeTeamName}</span>
       <span className="text-[#F5C542] font-black">{match.homeScore}-{match.awayScore}</span>
       <span>{match.awayTeamName}</span>
       <TeamLogo name={match.awayTeamName} logo={match.awayTeamLogo} small />
-      <style jsx>{`
-        @keyframes fly-${side} {
-          0%   { transform: translate(${dir.from}); opacity: 0; }
-          15%  { opacity: 1; }
-          85%  { opacity: 1; }
-          100% { transform: translate(${dir.to}); opacity: 0; }
-        }
-      `}</style>
     </div>
   );
 }

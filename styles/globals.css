@@ -308,6 +308,36 @@ footer.footer-with-border {
   100% { opacity: 1; transform: scale(1); }
 }
 
+/* Nobody-right slide: 36 match pills crossing the card. Each pill is anchored
+   on one edge of the parent card and the keyframes translate it all the way
+   across. Fixed-px distances (1200px) are larger than any reasonable card
+   width so pills reliably start and end offscreen on both mobile and
+   desktop; the card's overflow-hidden clips the rest. */
+@keyframes bilan-fly-l {
+  0%   { transform: translateX(-1200px); opacity: 0; }
+  8%   { opacity: 1; }
+  92%  { opacity: 1; }
+  100% { transform: translateX(1200px);  opacity: 0; }
+}
+@keyframes bilan-fly-r {
+  0%   { transform: translateX(1200px);  opacity: 0; }
+  8%   { opacity: 1; }
+  92%  { opacity: 1; }
+  100% { transform: translateX(-1200px); opacity: 0; }
+}
+@keyframes bilan-fly-t {
+  0%   { transform: translateY(-1200px); opacity: 0; }
+  8%   { opacity: 1; }
+  92%  { opacity: 1; }
+  100% { transform: translateY(1200px);  opacity: 0; }
+}
+@keyframes bilan-fly-b {
+  0%   { transform: translateY(1200px);  opacity: 0; }
+  8%   { opacity: 1; }
+  92%  { opacity: 1; }
+  100% { transform: translateY(-1200px); opacity: 0; }
+}
+
 /* Instagram-stories framing for the Bilan overlay.
    Mobile: the card fills the space between the top and bottom black strips
    (which carry the safe areas + IG-like spacing).
