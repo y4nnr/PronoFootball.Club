@@ -846,10 +846,10 @@ function NobodyRightSlide({ data }: { data: BilanOutput }) {
       // Horizontal movers (l, r) get a vertical offset between 10% and 80%.
       // Vertical movers (t, b) get a horizontal offset in the same range.
       const cross = 10 + rand() * 70;
-      const duration = 10 + rand() * 6;        // 10 – 16 s
-      // Stagger: the whole set appears across the first ~12 s, then loops
-      // (animation-iteration-count is infinite).
-      const delay = i * 0.33;
+      const duration = 7 + rand() * 4;         // 7 – 11 s cross-card transit
+      // 0.25 s stagger keeps a steady ~6-8 pills in flight at any moment
+      // once the slide has warmed up for a second or two.
+      const delay = i * 0.25;
       out.push({ side, cross, duration, delay });
     }
     return out;
@@ -873,7 +873,10 @@ function NobodyRightSlide({ data }: { data: BilanOutput }) {
   );
 }
 
-function FlyChip({
+// Memoise so the showHint state change on the player frame doesn't re-render
+// each chip and risk restarting its CSS animation. The trajectory object is
+// referentially stable (useMemo in NobodyRightSlide).
+const FlyChip = memo(function FlyChip({
   match,
   trajectory,
 }: {
@@ -893,7 +896,11 @@ function FlyChip({
       className="absolute flex items-center gap-2 bg-black/80 border border-white/10 rounded-full px-3 py-2 whitespace-nowrap font-bold text-xs sm:text-sm"
       style={{
         ...style,
-        animation: `bilan-fly-${side} ${duration}s ${delay}s linear infinite`,
+        // `backwards` fill-mode holds the chip at the 0 % keyframe (offscreen,
+        // opacity 0) during animation-delay. Without it the default `none`
+        // fill-mode leaves it visible at the anchor point until the delay
+        // elapses, so all late-delay chips stack at the top/left corner.
+        animation: `bilan-fly-${side} ${duration}s ${delay}s linear infinite backwards`,
         willChange: 'transform, opacity',
       }}
     >
@@ -904,7 +911,7 @@ function FlyChip({
       <TeamLogo name={match.awayTeamName} logo={match.awayTeamLogo} small />
     </div>
   );
-}
+});
 
 // --- Small building blocks ----------------------------------------------
 
