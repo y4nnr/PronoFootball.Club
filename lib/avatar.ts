@@ -45,8 +45,10 @@ export function normalizeAvatarMime(raw: string | null | undefined): string | nu
 
 /** Match a base64 data URL and pick out its mime + payload. Non-base64 data:
  *  URLs (e.g. `data:image/svg+xml,<svg>...`) do NOT match, so they never
- *  reach the whitelist check. */
-const DATA_URL_RE = /^data:([^;,]+);base64,(.*)$/s;
+ *  reach the whitelist check. `[\s\S]` instead of `.` with the `s` flag so
+ *  the regex compiles under the project's ES5 TS target but still accepts
+ *  any accidentally line-wrapped base64 payload. */
+const DATA_URL_RE = /^data:([^;,]+);base64,([\s\S]*)$/;
 
 export interface ParsedAvatarDataUrl {
   mime: string;         // normalised, from AVATAR_ALLOWED_IMAGE_TYPES
