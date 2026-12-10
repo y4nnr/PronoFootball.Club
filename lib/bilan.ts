@@ -1,0 +1,924 @@
+/**
+ * "Le Bilan <year>" — Spotify-Wrapped-style end-of-year story.
+ *
+ * Side-effect-free computation module. The API endpoint
+ * (`pages/api/bilan/[year].ts`) collects the input data from Prisma for
+ * `year-01-01 <= game.date < (year+1)-01-01`, FINISHED games only,
+ * placeholder teams excluded, and hands it to `computeBilan`.
+ *
+ * Scope rules (same as in `build_data.py`):
+ *   - Awards and raw-year records are FOOTBALL only. Rugby is in the
+ *     competitions list and its podium (Six Nations) so the story keeps
+ *     feeling complete, but the "roi de l'année", "meilleure journée",
+ *     awards, etc. would be meaningless on tiny 15-game samples.
+ *   - Per-game points come from `Bet.points` (3 exact / 1 outcome / 0
+ *     otherwise for football). Final-winner bonuses (+5) are already baked
+ *     into `Bet.points` by `lib/award-final-winner-points.ts`, so competition
+ *     podiums here match "Historique des Compétitions".
+ */
+
+import { outcomeFromScore, dayKey, type RecordsInputGame, type RecordsInputBet } from './records';
+
+// ---------- Input shapes --------------------------------------------------
+
+export type SportType = 'FOOTBALL' | 'RUGBY';
+
+export interface BilanInputCompetition {
+  id: string;
+  name: string;
+  status: string;                 // 'COMPLETED' | 'ACTIVE' | 'UPCOMING'…
+  sportType: SportType;
+  logo: string | null;
+  startDate: Date;
+  endDate: Date;
+  finalWinnerEnabled?: boolean;
+}
+
+export interface BilanInputGame extends RecordsInputGame {
+  sportType: SportType;
+  homeTeamName: string;
+  homeTeamLogo: string | null;
+  awayTeamName: string;
+  awayTeamLogo: string | null;
+}
+
+export interface BilanInputBet extends RecordsInputBet {
+  createdAt: Date;
+}
+
+export interface BilanInputCompetitionUser {
+  userId: string;
+  competitionId: string;
+}
+
+export interface BilanInputUser {
+  id: string;
+  name: string;
+  profilePictureUrl: string | null;
+}
+
+export interface BilanInput {
+  year: number;
+  users: ReadonlyArray<BilanInputUser>;
+  competitions: ReadonlyArray<BilanInputCompetition>;
+  /** All games the caller wants in scope. Podiums use every game of a
+   *  competition that is relevant to the year (a competition that spans two
+   *  calendar years ends in the year, so its podium totals all of its games,
+   *  not only the year-end slice). Every other stat filters internally to
+   *  `year-01-01 <= date < (year+1)-01-01`. */
+  games: ReadonlyArray<BilanInputGame>;
+  bets: ReadonlyArray<BilanInputBet>;
+  competitionUsers: ReadonlyArray<BilanInputCompetitionUser>;
+}
+
+// ---------- Output shapes -------------------------------------------------
+
+export interface PersonRef {
+  userId: string;
+  userName: string;
+  profilePictureUrl: string | null;
+}
+
+export interface CompetitionRef {
+  id: string;
+  name: string;
+  logo: string | null;
+  sportType: SportType;
+}
+
+export interface YearNumbers {
+  matches: number;
+  bets: number;
+  points: number;
+  toopils: number;
+}
+
+export interface PodiumEntry extends PersonRef {
+  position: number;    // 1, 2 or 3 (ties share a position — more than one may land on each)
+  points: number;
+  exactScores: number;
+}
+
+export interface CompetitionPodium {
+  competition: CompetitionRef;
+  status: 'COMPLETED' | 'IN_PROGRESS';
+  startDate: string;
+  endDate: string;
+  entries: PodiumEntry[];       // at most top 3 positions, with ties
+  tieNote?: string;             // short note when positions share ground
+}
+
+export interface PlayerPoints extends PersonRef {
+  points: number;
+  toopils: number;
+}
+
+export interface BigDay extends PersonRef {
+  date: string;                 // yyyy-mm-dd
+  points: number;
+  gamesCount: number;           // games the player bet on that day
+  competitionName: string;
+}
+
+export interface BestDayAverage extends PersonRef {
+  date: string;
+  points: number;
+  gamesCount: number;
+  average: number;              // points / gamesCount
+  competitionName: string;
+}
+
+export interface FestivalGame {
+  homeTeamName: string;
+  homeTeamLogo: string | null;
+  awayTeamName: string;
+  awayTeamLogo: string | null;
+  homeScore: number;
+  awayScore: number;
+  date: string;
+  competitionName: string;
+}
+
+export interface ScoreCount {
+  home: number;
+  away: number;
+  label: string;                 // "2-1"
+  count: number;
+}
+
+export interface AwardNominee extends PersonRef {
+  value: string;                 // human-readable number ("451 pronos", "1,83 buts/match"…)
+  rank: number;                  // 1..N (ties share rank)
+  numericValue: number;          // raw sort key (for the UI to reveal in order)
+}
+
+export interface Award {
+  id: string;
+  emoji: string;
+  title: string;
+  description: string;
+  winners: number;               // usually 1, sometimes 2 for co-winners
+  nominees: AwardNominee[];      // top 4 (with ties → may be more)
+}
+
+export interface PersonalBilan {
+  userId: string;
+  userName: string;
+  profilePictureUrl: string | null;
+  points: number;
+  rank: number;
+  totalPlayers: number;
+  toopils: number;
+  bestDay: { date: string; points: number; gamesCount: number } | null;
+  awardsWon: string[];           // award titles where the viewer is a winner
+  awardNominations: string[];    // award titles where the viewer is a nominee but not a winner
+}
+
+export interface BilanOutput {
+  year: number;
+  generatedAt: string;
+  numbers: YearNumbers;
+  competitions: CompetitionRef[];
+  podiums: CompetitionPodium[];         // completed-in-year, chronological
+  inProgressPodium: CompetitionPodium | null; // latest "en cours" comp with games in year
+  kingOfYear: PlayerPoints[];           // top 3 players by year points
+  mostPointsInADay: BigDay[];           // top 1 (ties share rank 1)
+  bestDayAverage: BestDayAverage[];     // top 3 (ties)
+  festival: FestivalGame[];             // top 2 highest-scoring games
+  nobodyRightCount: number;             // games where nobody got the result (or a toopil)
+  nobodyRightGames: FestivalGame[];     // all of them, for the flying-chips animation
+  topBetScore: ScoreCount;              // most predicted score
+  topActualScore: ScoreCount;           // most frequent final score
+  awards: Award[];                      // the 13 awards in the order from build_data.py
+  personals: Record<string, PersonalBilan>; // keyed by userId
+}
+
+// ---------- Helpers -------------------------------------------------------
+
+function fmtNumberFr(n: number, digits: number): string {
+  return n.toFixed(digits).replace('.', ',');
+}
+
+function topNWithTies<T extends { _key: number }>(
+  items: T[],
+  cmpDesc: (a: T, b: T) => number,
+  n: number,
+): Array<T & { rank: number }> {
+  const sorted = items.slice().sort(cmpDesc);
+  const out: Array<T & { rank: number }> = [];
+  let rank = 0;
+  let placed = 0;
+  let lastKey: number | null = null;
+  for (const item of sorted) {
+    if (lastKey === null || item._key !== lastKey) {
+      rank = placed + 1;
+    }
+    if (rank > n) break;
+    out.push(Object.assign({}, item, { rank }));
+    placed++;
+    lastKey = item._key;
+  }
+  return out;
+}
+
+function userRef(u: BilanInputUser | undefined, id: string): PersonRef {
+  return {
+    userId: id,
+    userName: u?.name ?? 'Inconnu',
+    profilePictureUrl: u?.profilePictureUrl ?? null,
+  };
+}
+
+function compRef(c: BilanInputCompetition): CompetitionRef {
+  return { id: c.id, name: c.name, logo: c.logo, sportType: c.sportType };
+}
+
+/** Standings for one competition, restricted to its games in-scope. Ties share
+ *  position (same rule as `computeStandingsAtDate`): totalPoints desc →
+ *  exactScores desc → shooters asc. "Shooters" (missed bets) only matter when
+ *  the competition is completed, matching the Historique rule. */
+function standingsFor(
+  compId: string,
+  games: ReadonlyArray<BilanInputGame>,
+  bets: ReadonlyArray<BilanInputBet>,
+  users: ReadonlyArray<BilanInputUser>,
+  competitionUsers: ReadonlyArray<BilanInputCompetitionUser>,
+  completed: boolean,
+): PodiumEntry[] {
+  const userById = new Map(users.map(u => [u.id, u]));
+  const gameIds = new Set(games.map(g => g.id));
+  type S = { userId: string; totalPoints: number; exactScores: number; shooters: number };
+  const stats = new Map<string, S>();
+  for (const cu of competitionUsers) {
+    if (cu.competitionId !== compId) continue;
+    stats.set(cu.userId, { userId: cu.userId, totalPoints: 0, exactScores: 0, shooters: 0 });
+  }
+  const betCount = new Map<string, number>();
+  for (const b of bets) {
+    if (!gameIds.has(b.gameId)) continue;
+    const s = stats.get(b.userId);
+    if (!s) continue;
+    s.totalPoints += b.points;
+    if (b.points === 3) s.exactScores += 1;
+    betCount.set(b.userId, (betCount.get(b.userId) ?? 0) + 1);
+  }
+  const totalGames = games.length;
+  const arr = Array.from(stats.values()).map(s => ({
+    ...s,
+    shooters: totalGames - (betCount.get(s.userId) ?? 0),
+  }));
+  arr.sort((a, b) => {
+    if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
+    if (b.exactScores !== a.exactScores) return b.exactScores - a.exactScores;
+    if (completed) return a.shooters - b.shooters;
+    return 0;
+  });
+  const out: PodiumEntry[] = [];
+  let pos = 0;
+  let lastKey = '';
+  for (let i = 0; i < arr.length; i++) {
+    const r = arr[i];
+    const key = completed
+      ? `${r.totalPoints}|${r.exactScores}|${r.shooters}`
+      : `${r.totalPoints}|${r.exactScores}`;
+    if (key !== lastKey) {
+      pos = i + 1;
+      lastKey = key;
+    }
+    if (pos > 3) break;
+    out.push({
+      ...userRef(userById.get(r.userId), r.userId),
+      position: pos,
+      points: r.totalPoints,
+      exactScores: r.exactScores,
+    });
+  }
+  return out;
+}
+
+// ---------- Main entry ----------------------------------------------------
+
+export function computeBilan(input: BilanInput): BilanOutput {
+  const { year, users, competitions, games, bets, competitionUsers } = input;
+  const userById = new Map(users.map(u => [u.id, u]));
+  const yearStart = new Date(Date.UTC(year, 0, 1));
+  const yearEnd = new Date(Date.UTC(year + 1, 0, 1));
+
+  // Every stat BUT podiums filters to the year — podiums take the whole
+  // competition's games (a competition spanning two calendar years ends in
+  // the year, so its podium totals all of its games).
+  const inYear = (g: BilanInputGame) => g.date >= yearStart && g.date < yearEnd;
+  const yearGames = games.filter(inYear);
+  const yearFootballGames = yearGames.filter(g => g.sportType === 'FOOTBALL');
+  const yearGameIds = new Set(yearGames.map(g => g.id));
+  const footballGameIds = new Set(yearFootballGames.map(g => g.id));
+  const yearBets = bets.filter(b => yearGameIds.has(b.gameId));
+  const footballBets = bets.filter(b => footballGameIds.has(b.gameId));
+
+  const gameById = new Map(games.map(g => [g.id, g]));
+  // betsByGame restricted to year football games (awards look up bets per game
+  // via this map). Podium standings use the full `bets` array directly.
+  const betsByGame = new Map<string, BilanInputBet[]>();
+  for (const b of footballBets) {
+    const list = betsByGame.get(b.gameId);
+    if (list) list.push(b);
+    else betsByGame.set(b.gameId, [b]);
+  }
+
+  // -------- Numbers ------------------------------------------------------
+  const numbers: YearNumbers = {
+    matches: yearFootballGames.length,
+    bets: footballBets.length,
+    points: footballBets.reduce((s, b) => s + b.points, 0),
+    toopils: footballBets.filter(b => b.points >= 3).length,
+  };
+
+  // -------- Competitions list (chronological; includes rugby) ------------
+  // A competition is "in the year" when at least one of its games is in the
+  // year — the caller already filters games to the year so this list is
+  // derived rather than inferred from startDate/endDate (keeps dev DB tidy).
+  const compIdsWithYearGames = new Set(yearGames.map(g => g.competitionId));
+  const yearCompetitions = competitions
+    .filter(c => compIdsWithYearGames.has(c.id))
+    .sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
+
+  // -------- Podiums for completed comps in year --------------------------
+  // "Completed in year" means: COMPLETED status AND endDate falls in the year.
+  // Totals cover every game of the competition (so a comp spanning two years
+  // still shows its full standings), matching "Historique des Compétitions".
+  const podiums: CompetitionPodium[] = [];
+  for (const c of yearCompetitions) {
+    const inYearEnd = c.endDate >= yearStart && c.endDate < yearEnd;
+    if (!inYearEnd) continue;
+    if (c.status !== 'COMPLETED') continue;
+    const compGames = games.filter(g => g.competitionId === c.id);
+    const entries = standingsFor(c.id, compGames, bets, users, competitionUsers, true);
+    podiums.push({
+      competition: compRef(c),
+      status: 'COMPLETED',
+      startDate: dayKey(c.startDate),
+      endDate: dayKey(c.endDate),
+      entries,
+    });
+  }
+
+  // -------- In-progress competition podium (end of year snapshot) --------
+  // An ACTIVE football competition that has games in the year. If there are
+  // several, take the one with the latest startDate (most recent season).
+  const activeComps = yearCompetitions
+    .filter(c => c.status !== 'COMPLETED' && c.sportType === 'FOOTBALL')
+    .sort((a, b) => b.startDate.getTime() - a.startDate.getTime());
+  let inProgressPodium: CompetitionPodium | null = null;
+  if (activeComps.length > 0) {
+    const c = activeComps[0];
+    const compGames = games.filter(g => g.competitionId === c.id && g.date < yearEnd);
+    const entries = standingsFor(c.id, compGames, bets, users, competitionUsers, false);
+    inProgressPodium = {
+      competition: compRef(c),
+      status: 'IN_PROGRESS',
+      startDate: dayKey(c.startDate),
+      endDate: dayKey(c.endDate),
+      entries,
+    };
+  }
+
+  // -------- Roi de l'année (football only, year scope) -------------------
+  const pointsByUser = new Map<string, { points: number; toopils: number }>();
+  for (const b of footballBets) {
+    const s = pointsByUser.get(b.userId) ?? { points: 0, toopils: 0 };
+    s.points += b.points;
+    if (b.points >= 3) s.toopils += 1;
+    pointsByUser.set(b.userId, s);
+  }
+  const rawKings = Array.from(pointsByUser.entries()).map(([userId, s]) => ({
+    userId,
+    _key: s.points,
+    points: s.points,
+    toopils: s.toopils,
+  }));
+  const kingOfYear: PlayerPoints[] = topNWithTies(rawKings, (a, b) => b.points - a.points, 3).map(
+    r => ({
+      ...userRef(userById.get(r.userId), r.userId),
+      points: r.points,
+      toopils: r.toopils,
+    }),
+  );
+
+  // -------- Day aggregation (per user per day, football only) ------------
+  type DayAgg = {
+    userId: string;
+    competitionId: string;
+    dateKey: string;
+    points: number;
+    gamesCount: number;    // bets placed that day (= games bet on)
+    exactScores: number;
+  };
+  const dayAggs = new Map<string, DayAgg>();
+  for (const b of footballBets) {
+    const g = gameById.get(b.gameId);
+    if (!g) continue;
+    const dk = dayKey(g.date);
+    const key = `${b.userId}|${g.competitionId}|${dk}`;
+    let agg = dayAggs.get(key);
+    if (!agg) {
+      agg = {
+        userId: b.userId,
+        competitionId: g.competitionId,
+        dateKey: dk,
+        points: 0,
+        gamesCount: 0,
+        exactScores: 0,
+      };
+      dayAggs.set(key, agg);
+    }
+    agg.points += b.points;
+    agg.gamesCount += 1;
+    if (b.points >= 3) agg.exactScores += 1;
+  }
+  const dayAggList = Array.from(dayAggs.values());
+
+  const compById = new Map(competitions.map(c => [c.id, c]));
+
+  // -------- Most points in a day (top 1 with ties) -----------------------
+  const mostPointsInADay: BigDay[] = topNWithTies(
+    dayAggList.map(a => ({ ...a, _key: a.points })),
+    (a, b) => b.points - a.points || b.gamesCount - a.gamesCount,
+    1,
+  ).map(a => ({
+    ...userRef(userById.get(a.userId), a.userId),
+    date: a.dateKey,
+    points: a.points,
+    gamesCount: a.gamesCount,
+    competitionName: compById.get(a.competitionId)?.name ?? 'Compétition',
+  }));
+
+  // -------- Best day average (min 5 games, top 3) ------------------------
+  const dayAvgPool = dayAggList
+    .filter(a => a.gamesCount >= 5)
+    .map(a => ({ ...a, _key: a.points / a.gamesCount, average: a.points / a.gamesCount }));
+  const bestDayAverage: BestDayAverage[] = topNWithTies(
+    dayAvgPool,
+    (a, b) => b.average - a.average || b.points - a.points,
+    3,
+  ).map(a => ({
+    ...userRef(userById.get(a.userId), a.userId),
+    date: a.dateKey,
+    points: a.points,
+    gamesCount: a.gamesCount,
+    average: a.average,
+    competitionName: compById.get(a.competitionId)?.name ?? 'Compétition',
+  }));
+
+  // -------- Festival de buts (top 2 highest-scoring football games) ------
+  const scored = yearFootballGames
+    .map(g => ({ g, tot: g.homeScore + g.awayScore }))
+    .sort((a, b) => b.tot - a.tot || a.g.date.getTime() - b.g.date.getTime())
+    .slice(0, 2);
+  const festival: FestivalGame[] = scored.map(({ g }) => ({
+    homeTeamName: g.homeTeamName,
+    homeTeamLogo: g.homeTeamLogo,
+    awayTeamName: g.awayTeamName,
+    awayTeamLogo: g.awayTeamLogo,
+    homeScore: g.homeScore,
+    awayScore: g.awayScore,
+    date: dayKey(g.date),
+    competitionName: compById.get(g.competitionId)?.name ?? 'Compétition',
+  }));
+
+  // -------- 36 games where nobody got the result -------------------------
+  // "Got the result" = at least one point on the bet (so an exact score counts too).
+  // A game with zero bets does NOT count — nobody could have been right.
+  const nobodyRightGames: FestivalGame[] = [];
+  for (const g of yearFootballGames) {
+    const list = betsByGame.get(g.id);
+    if (!list || list.length === 0) continue;
+    if (list.every(b => b.points === 0)) {
+      nobodyRightGames.push({
+        homeTeamName: g.homeTeamName,
+        homeTeamLogo: g.homeTeamLogo,
+        awayTeamName: g.awayTeamName,
+        awayTeamLogo: g.awayTeamLogo,
+        homeScore: g.homeScore,
+        awayScore: g.awayScore,
+        date: dayKey(g.date),
+        competitionName: compById.get(g.competitionId)?.name ?? 'Compétition',
+      });
+    }
+  }
+  nobodyRightGames.sort((a, b) => a.date.localeCompare(b.date));
+
+  // -------- Score frequencies --------------------------------------------
+  const betScoreCount = new Map<string, { home: number; away: number; count: number }>();
+  for (const b of footballBets) {
+    const k = `${b.score1}-${b.score2}`;
+    const v = betScoreCount.get(k);
+    if (v) v.count += 1;
+    else betScoreCount.set(k, { home: b.score1, away: b.score2, count: 1 });
+  }
+  const topBetScoreRaw = Array.from(betScoreCount.values()).sort((a, b) => b.count - a.count)[0] ?? {
+    home: 0, away: 0, count: 0,
+  };
+  const topBetScore: ScoreCount = {
+    home: topBetScoreRaw.home, away: topBetScoreRaw.away,
+    label: `${topBetScoreRaw.home}-${topBetScoreRaw.away}`,
+    count: topBetScoreRaw.count,
+  };
+
+  const actualScoreCount = new Map<string, { home: number; away: number; count: number }>();
+  for (const g of yearFootballGames) {
+    const k = `${g.homeScore}-${g.awayScore}`;
+    const v = actualScoreCount.get(k);
+    if (v) v.count += 1;
+    else actualScoreCount.set(k, { home: g.homeScore, away: g.awayScore, count: 1 });
+  }
+  const topActualScoreRaw = Array.from(actualScoreCount.values()).sort(
+    (a, b) => b.count - a.count,
+  )[0] ?? { home: 0, away: 0, count: 0 };
+  const topActualScore: ScoreCount = {
+    home: topActualScoreRaw.home, away: topActualScoreRaw.away,
+    label: `${topActualScoreRaw.home}-${topActualScoreRaw.away}`,
+    count: topActualScoreRaw.count,
+  };
+
+  // -------- Awards -------------------------------------------------------
+  const awards = computeAwards({
+    year,
+    users,
+    footballBets,
+    yearFootballGames,
+    gameById,
+    betsByGame,
+    competitionUsers,
+    competitions,
+    podiums,
+    inProgressPodium,
+  });
+
+  // -------- Personal bilan per user --------------------------------------
+  const personals: Record<string, PersonalBilan> = {};
+  const totalPlayers = pointsByUser.size;
+  const ranked = Array.from(pointsByUser.entries())
+    .map(([userId, s]) => ({ userId, ...s }))
+    .sort((a, b) => b.points - a.points);
+  const userRank = new Map<string, number>();
+  let lastPts = Number.NaN;
+  let rank = 0;
+  for (let i = 0; i < ranked.length; i++) {
+    if (ranked[i].points !== lastPts) {
+      rank = i + 1;
+      lastPts = ranked[i].points;
+    }
+    userRank.set(ranked[i].userId, rank);
+  }
+  for (const u of users) {
+    const s = pointsByUser.get(u.id) ?? { points: 0, toopils: 0 };
+    // Best day for this user (football, year): highest daily points.
+    const bestDay = dayAggList
+      .filter(a => a.userId === u.id)
+      .sort((a, b) => b.points - a.points || b.gamesCount - a.gamesCount)[0];
+    const awardsWon: string[] = [];
+    const awardNominations: string[] = [];
+    for (const aw of awards) {
+      const nom = aw.nominees.find(n => n.userId === u.id);
+      if (!nom) continue;
+      if (nom.rank <= aw.winners) awardsWon.push(aw.title);
+      else awardNominations.push(aw.title);
+    }
+    personals[u.id] = {
+      userId: u.id,
+      userName: u.name,
+      profilePictureUrl: u.profilePictureUrl,
+      points: s.points,
+      rank: userRank.get(u.id) ?? totalPlayers,
+      totalPlayers,
+      toopils: s.toopils,
+      bestDay: bestDay
+        ? { date: bestDay.dateKey, points: bestDay.points, gamesCount: bestDay.gamesCount }
+        : null,
+      awardsWon,
+      awardNominations,
+    };
+  }
+
+  return {
+    year,
+    generatedAt: new Date().toISOString(),
+    numbers,
+    competitions: yearCompetitions.map(compRef),
+    podiums,
+    inProgressPodium,
+    kingOfYear,
+    mostPointsInADay,
+    bestDayAverage,
+    festival,
+    nobodyRightCount: nobodyRightGames.length,
+    nobodyRightGames,
+    topBetScore,
+    topActualScore,
+    awards,
+    personals,
+  };
+}
+
+// ---------- Awards --------------------------------------------------------
+
+interface AwardsCtx {
+  year: number;
+  users: ReadonlyArray<BilanInputUser>;
+  footballBets: BilanInputBet[];
+  yearFootballGames: BilanInputGame[];
+  gameById: Map<string, BilanInputGame>;
+  betsByGame: Map<string, BilanInputBet[]>;
+  competitionUsers: ReadonlyArray<BilanInputCompetitionUser>;
+  competitions: ReadonlyArray<BilanInputCompetition>;
+  podiums: CompetitionPodium[];
+  inProgressPodium: CompetitionPodium | null;
+}
+
+function computeAwards(ctx: AwardsCtx): Award[] {
+  const {
+    year, users, footballBets, yearFootballGames, gameById, betsByGame,
+    competitionUsers, competitions, podiums, inProgressPodium,
+  } = ctx;
+  const userById = new Map(users.map(u => [u.id, u]));
+
+  // Shared setup: per-user aggregates over the football, year bets.
+  type UB = {
+    userId: string;
+    goalsSum: number;           // sum of (score1+score2)
+    betCount: number;
+    pointsSum: number;
+    correctResults: number;     // points >= 1
+    toopils: number;            // points >= 3
+    maxGoalsBet: { tot: number; label: string; diff: number } | null;
+    submittedBeforeGame: number;    // bets with createdAt < game.date
+    lastHourBets: number;           // bets < 1h before kickoff
+    hoursBeforeGame: number[];      // for median
+  };
+  const map = new Map<string, UB>();
+  const ensure = (uid: string): UB => {
+    let v = map.get(uid);
+    if (!v) {
+      v = {
+        userId: uid, goalsSum: 0, betCount: 0, pointsSum: 0,
+        correctResults: 0, toopils: 0, maxGoalsBet: null,
+        submittedBeforeGame: 0, lastHourBets: 0, hoursBeforeGame: [],
+      };
+      map.set(uid, v);
+    }
+    return v;
+  };
+  for (const b of footballBets) {
+    const g = gameById.get(b.gameId);
+    if (!g) continue;
+    const u = ensure(b.userId);
+    const tot = b.score1 + b.score2;
+    u.goalsSum += tot;
+    u.betCount += 1;
+    u.pointsSum += b.points;
+    if (b.points >= 1) u.correctResults += 1;
+    if (b.points >= 3) u.toopils += 1;
+    if (!u.maxGoalsBet || tot > u.maxGoalsBet.tot ||
+        (tot === u.maxGoalsBet.tot && Math.abs(b.score1 - b.score2) > u.maxGoalsBet.diff)) {
+      u.maxGoalsBet = { tot, label: `${b.score1}-${b.score2}`, diff: Math.abs(b.score1 - b.score2) };
+    }
+    if (b.createdAt < g.date) {
+      u.submittedBeforeGame += 1;
+      const hours = (g.date.getTime() - b.createdAt.getTime()) / 3_600_000;
+      u.hoursBeforeGame.push(hours);
+      if (hours < 1) u.lastHourBets += 1;
+    }
+  }
+
+  const nameOf = (uid: string) => userById.get(uid)?.name ?? 'Inconnu';
+  const picOf = (uid: string) => userById.get(uid)?.profilePictureUrl ?? null;
+  const asNom = (uid: string, value: string, numericValue: number, rank: number): AwardNominee => ({
+    userId: uid, userName: nameOf(uid), profilePictureUrl: picOf(uid),
+    value, numericValue, rank,
+  });
+
+  const topNWithTiesSimple = <T,>(
+    items: T[],
+    keyOf: (x: T) => number,
+    direction: 'desc' | 'asc',
+    n: number,
+  ): Array<T & { rank: number }> => {
+    const sorted = items.slice().sort((a, b) =>
+      direction === 'desc' ? keyOf(b) - keyOf(a) : keyOf(a) - keyOf(b));
+    const out: Array<T & { rank: number }> = [];
+    let lastKey: number | null = null;
+    let rank = 0;
+    let placed = 0;
+    for (const item of sorted) {
+      const k = keyOf(item);
+      if (lastKey === null || k !== lastKey) {
+        rank = placed + 1;
+      }
+      if (rank > n) break;
+      out.push(Object.assign({}, item, { rank }));
+      placed++;
+      lastKey = k;
+    }
+    return out;
+  };
+
+  const perUser = Array.from(map.values()).filter(u => u.betCount > 0);
+  const median = (xs: number[]): number => {
+    if (xs.length === 0) return 0;
+    const s = xs.slice().sort((a, b) => a - b);
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 === 1 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+
+  // --- 1. Prono le plus fou — biggest total-goals prediction -------------
+  const pronoFouPool = perUser
+    .filter(u => u.maxGoalsBet !== null)
+    .map(u => ({ userId: u.userId, label: u.maxGoalsBet!.label, tot: u.maxGoalsBet!.tot }));
+  const pronoFou = topNWithTiesSimple(pronoFouPool, p => p.tot, 'desc', 4)
+    .map(p => asNom(p.userId, `${p.tot} buts · ${p.label}`, p.tot, p.rank));
+
+  // --- 2. Optimiste — most goals predicted per match ---------------------
+  const optimistePool = perUser.map(u => ({ userId: u.userId, avg: u.goalsSum / u.betCount }));
+  const optimiste = topNWithTiesSimple(optimistePool, p => p.avg, 'desc', 4)
+    .map(p => asNom(p.userId, `${fmtNumberFr(p.avg, 2)} buts/match`, p.avg, p.rank));
+
+  // --- 3. Bétonneur — fewest goals predicted per match -------------------
+  const betonneurPool = perUser.map(u => ({ userId: u.userId, avg: u.goalsSum / u.betCount }));
+  const betonneur = topNWithTiesSimple(betonneurPool, p => p.avg, 'asc', 4)
+    .map(p => asNom(p.userId, `${fmtNumberFr(p.avg, 2)} buts/match`, p.avg, p.rank));
+
+  // --- 4. Dernier Moment — bets < 1h before kickoff ----------------------
+  const dernierPool = perUser.map(u => ({ userId: u.userId, n: u.lastHourBets }));
+  const dernier = topNWithTiesSimple(dernierPool, p => p.n, 'desc', 4)
+    .map(p => asNom(p.userId, `${p.n} pronos`, p.n, p.rank));
+
+  // --- 5. Prévoyant — median hours before game ---------------------------
+  const prevoyantPool = perUser
+    .filter(u => u.hoursBeforeGame.length > 0)
+    .map(u => ({ userId: u.userId, h: median(u.hoursBeforeGame) }));
+  const prevoyant = topNWithTiesSimple(prevoyantPool, p => p.h, 'desc', 4)
+    .map(p => asNom(p.userId, `${Math.round(p.h)} h avant`, Math.round(p.h), p.rank));
+
+  // --- 6. Distrait — games the user was in but didn't bet on -------------
+  // Per-user missed count across the year's football competitions they joined.
+  const footballCompIds = new Set(competitions.filter(c => c.sportType === 'FOOTBALL').map(c => c.id));
+  const gamesByComp = new Map<string, BilanInputGame[]>();
+  for (const g of yearFootballGames) {
+    const list = gamesByComp.get(g.competitionId);
+    if (list) list.push(g);
+    else gamesByComp.set(g.competitionId, [g]);
+  }
+  const betByUserGame = new Set<string>();
+  for (const b of footballBets) betByUserGame.add(`${b.userId}|${b.gameId}`);
+  const missedByUser = new Map<string, { missed: number; total: number }>();
+  for (const cu of competitionUsers) {
+    if (!footballCompIds.has(cu.competitionId)) continue;
+    const list = gamesByComp.get(cu.competitionId) ?? [];
+    for (const g of list) {
+      const key = `${cu.userId}|${g.id}`;
+      const s = missedByUser.get(cu.userId) ?? { missed: 0, total: 0 };
+      s.total += 1;
+      if (!betByUserGame.has(key)) s.missed += 1;
+      missedByUser.set(cu.userId, s);
+    }
+  }
+  const distraitPool = Array.from(missedByUser.entries()).map(([uid, s]) => ({
+    userId: uid, n: s.missed,
+  }));
+  const distrait = topNWithTiesSimple(distraitPool, p => p.n, 'desc', 4)
+    .map(p => asNom(p.userId, `${p.n} matchs`, p.n, p.rank));
+
+  // --- 7. Fidèle — fewest forgotten bets (reverse of Distrait) -----------
+  const fidelePool = Array.from(missedByUser.entries())
+    .filter(([, s]) => s.total > 0)
+    .map(([uid, s]) => ({ userId: uid, missed: s.missed, total: s.total }));
+  const fidele = topNWithTiesSimple(fidelePool, p => p.missed, 'asc', 4).map(p => {
+    const miss = p.missed;
+    const missLabel = `${miss} oublié${miss > 1 ? 's' : ''}`;
+    return asNom(p.userId, `${missLabel} · ${p.total - miss}/${p.total}`, miss, p.rank);
+  });
+
+  // --- 8. Chasseur de surprises — correct result against unique majority -
+  const upsetByUser = new Map<string, number>();
+  for (const [, gBets] of Array.from(betsByGame.entries())) {
+    if (gBets.length === 0) continue;
+    const counts: Record<'H' | 'D' | 'A', number> = { H: 0, D: 0, A: 0 };
+    for (const b of gBets) counts[outcomeFromScore(b.score1, b.score2)]++;
+    let top = 0;
+    let majority: 'H' | 'D' | 'A' | null = null;
+    let tie = false;
+    for (const o of ['H', 'D', 'A'] as const) {
+      if (counts[o] > top) { top = counts[o]; majority = o; tie = false; }
+      else if (counts[o] === top && top > 0) { tie = true; }
+    }
+    if (!majority || tie) continue;
+    const first = gBets[0];
+    const g = gameById.get(first.gameId);
+    if (!g) continue;
+    const actual = outcomeFromScore(g.homeScore, g.awayScore);
+    if (actual === majority) continue; // majority was right — no surprise
+    for (const b of gBets) {
+      if (b.points < 1) continue;
+      upsetByUser.set(b.userId, (upsetByUser.get(b.userId) ?? 0) + 1);
+    }
+  }
+  const chasseurPool = Array.from(upsetByUser.entries()).map(([uid, n]) => ({ userId: uid, n }));
+  const chasseur = topNWithTiesSimple(chasseurPool, p => p.n, 'desc', 4)
+    .map(p => asNom(p.userId, `${p.n} surprises`, p.n, p.rank));
+
+  // --- 9. Régulier — % of bets with points >= 1 --------------------------
+  const regulierPool = perUser.map(u => ({
+    userId: u.userId, pct: (100 * u.correctResults) / u.betCount,
+  }));
+  const regulier = topNWithTiesSimple(regulierPool, p => Math.round(p.pct), 'desc', 4)
+    .map(p => asNom(p.userId, `${Math.round(p.pct)} %`, Math.round(p.pct), p.rank));
+
+  // --- 10. Sniper — lone toopils -----------------------------------------
+  const sniperByUser = new Map<string, number>();
+  for (const [, gBets] of Array.from(betsByGame.entries())) {
+    const exacts = gBets.filter(b => b.points >= 3);
+    if (exacts.length !== 1) continue;
+    const b = exacts[0];
+    sniperByUser.set(b.userId, (sniperByUser.get(b.userId) ?? 0) + 1);
+  }
+  const sniperPool = Array.from(sniperByUser.entries()).map(([uid, n]) => ({ userId: uid, n }));
+  const sniper = topNWithTiesSimple(sniperPool, p => p.n, 'desc', 4)
+    .map(p => asNom(p.userId, `${p.n} toopils`, p.n, p.rank));
+
+  // --- 11. Roi du Toopil — most toopils ----------------------------------
+  const roiPool = perUser.map(u => ({ userId: u.userId, n: u.toopils }));
+  const roi = topNWithTiesSimple(roiPool, p => p.n, 'desc', 4)
+    .map(p => asNom(p.userId, `${p.n} toopils`, p.n, p.rank));
+
+  // --- 12. Abonné au podium — 3rd places in year (completed + in-progress)
+  // --- 13. Éternel Dauphin — 2nd places in year --------------------------
+  // Counted off podium entries (ties share position → multiple people can be 3rd).
+  const buildPositionAward = (targetPos: number) => {
+    type Hit = { competition: string; };
+    const hits = new Map<string, Hit[]>();
+    const pushFromPodium = (pod: CompetitionPodium | null) => {
+      if (!pod) return;
+      for (const e of pod.entries) {
+        if (e.position !== targetPos) continue;
+        const list = hits.get(e.userId) ?? [];
+        list.push({ competition: pod.competition.name });
+        hits.set(e.userId, list);
+      }
+    };
+    for (const pod of podiums) pushFromPodium(pod);
+    pushFromPodium(inProgressPodium);
+    const pool = Array.from(hits.entries()).map(([uid, list]) => ({ userId: uid, n: list.length, list }));
+    const ordinal = targetPos === 2 ? '2ᵉ' : '3ᵉ';
+    return topNWithTiesSimple(pool, p => p.n, 'desc', 4).map(p => {
+      const times = p.n === 1 ? `1× ${ordinal}` : `${p.n}× ${ordinal}`;
+      const comps = p.list.map(h => h.competition).join(' et ');
+      return asNom(p.userId, `${times} · ${comps}`, p.n, p.rank);
+    });
+  };
+  const podium3 = buildPositionAward(3);
+  const dauphin = buildPositionAward(2);
+
+  // Build the 13 awards in the order the brief lists.
+  const awards: Award[] = [
+    { id: 'roi-toopil', emoji: '🎯', title: 'Le Roi du Toopil',
+      description: `Le plus de toopils en ${year}`,
+      winners: 1, nominees: roi },
+    { id: 'sniper', emoji: '🔍', title: 'Le Sniper',
+      description: "Toopils que personne d'autre n'avait trouvés",
+      winners: 1, nominees: sniper },
+    { id: 'regulier', emoji: '📈', title: 'Le Régulier',
+      description: 'Pourcentage de bons résultats',
+      winners: 1, nominees: regulier },
+    { id: 'chasseur', emoji: '🔮', title: 'Le Chasseur de surprises',
+      description: "Bons résultats quand la majorité avait parié autre chose",
+      winners: 1, nominees: chasseur },
+    { id: 'optimiste', emoji: '💥', title: "L'Optimiste",
+      description: 'Le plus de buts prévus par match',
+      winners: 1, nominees: optimiste },
+    { id: 'betonneur', emoji: '🧱', title: 'Le Bétonneur',
+      description: 'Le moins de buts prévus par match',
+      winners: 1, nominees: betonneur },
+    { id: 'prono-fou', emoji: '🤪', title: 'Le Prono le plus fou',
+      description: 'Le plus de buts dans un seul prono',
+      winners: 1, nominees: pronoFou },
+    { id: 'dernier-moment', emoji: '⏰', title: 'Le Dernier Moment',
+      description: "Pronos posés moins d'1 h avant le coup d'envoi",
+      winners: 1, nominees: dernier },
+    { id: 'prevoyant', emoji: '🗓️', title: 'Le Prévoyant',
+      description: "Temps habituel entre le prono et le coup d'envoi",
+      winners: 1, nominees: prevoyant },
+    { id: 'distrait', emoji: '👻', title: 'Le Distrait',
+      description: 'Matchs sans prono',
+      winners: 1, nominees: distrait },
+    { id: 'fidele', emoji: '🫡', title: 'Le Fidèle',
+      description: 'Matchs oubliés',
+      winners: 1, nominees: fidele },
+    { id: 'dauphin', emoji: '🥈', title: "L'Éternel Dauphin",
+      description: 'Deuxièmes places sur l\'année',
+      winners: 1, nominees: dauphin },
+    { id: 'podium', emoji: '🥉', title: "L'Abonné au podium",
+      description: 'Troisièmes places sur l\'année',
+      winners: 1, nominees: podium3 },
+  ];
+  return awards;
+}
