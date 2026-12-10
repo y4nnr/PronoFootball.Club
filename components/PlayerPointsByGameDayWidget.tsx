@@ -440,11 +440,21 @@ const PlayerPointsByGameDayWidget = memo(({ competitionId }: PlayerPointsByGameD
 
   // ---------- Candles view body ----------
   const trackHeight = 90;
-  const minColumnWidth = 16;
+  // Column min-width scales with the widest X/Y label the competition will render
+  // (1-digit totals → 16px, 2-digit → 26px, 3-digit → 36px). UCL league-phase MD6 fits
+  // "18/18" at 26px; legacy competitions with 60-game matchdays fit "60/60" the same way.
+  // Font, slot and label style stay identical everywhere; overflow-x-auto handles the
+  // rest on narrow viewports.
+  const maxGamesCount = gamesCountByDate.size > 0
+    ? Math.max(1, ...Array.from(gamesCountByDate.values()))
+    : 1;
+  const maxGamesDigits = String(maxGamesCount).length;
+  const minColumnWidth = 16 + 10 * (maxGamesDigits - 1);
   // Cap each candle's column width so 1-2 completed days don't stretch into wide bars
   // filling the whole row. The track itself stays flex-1 so the totals column on the right
-  // remains pinned to the right edge of every row.
-  const maxColumnWidth = 40;
+  // remains pinned to the right edge of every row. Grows with minColumnWidth so wide labels
+  // still get breathing room on roomy viewports.
+  const maxColumnWidth = Math.max(40, minColumnWidth + 10);
   // Max bar height as a percentage of the track. 80 leaves ~18px above a full-height bar
   // for the points number — now that the X/Y label is in its own sub-row the stacking cap
   // that previously forced 70 is unnecessary.
