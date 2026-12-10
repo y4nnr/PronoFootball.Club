@@ -249,9 +249,8 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   const inCeremony = slide.kind === 'ceremony-intro' || isAward;
   useMusic({ ceremony: inCeremony, muted, armed: started });
 
-  const hintText = isAward && !awardRevealed
-    ? '👆 Touchez pour révéler le gagnant'
-    : '👆 Touchez pour continuer';
+  const showRevealPill = showHint && isAward && !awardRevealed;
+  const showContinuerHint = showHint && !isStart && !(isAward && !awardRevealed);
 
   return (
     <>
@@ -284,7 +283,11 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
           onPointerUp={onPointerUp}
           onPointerCancel={() => { touchStart.current = null; }}
         >
-          <BackgroundBlobs />
+          {/* Skip the three blur-3xl blobs on the nobody-right slide — on
+              Android Chrome the 36 animated chips already weigh on the
+              compositor, and three ~60vmin blurred layers piled behind them
+              is wasted GPU memory. */}
+          {slide.kind !== 'nobody-right' && <BackgroundBlobs />}
 
           {/* Subtle dark top gradient so chrome stays readable on every slide. */}
           <div
@@ -316,12 +319,21 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
             />
           </div>
 
-          {/* Pulsing hint pill. Reveal prompt on awards until revealed; the
-              "Touchez pour continuer" hint everywhere else (never on start). */}
-          {showHint && !isStart && (
+          {/* Reveal prompt on award slides until the winner is revealed —
+              kept prominent because it signals an action. */}
+          {showRevealPill && (
             <div className="absolute left-0 right-0 bottom-6 z-20 grid place-items-center pointer-events-none">
               <div className="px-5 py-3 rounded-full bg-white text-[#0d0f0e] font-extrabold text-sm animate-pulse shadow-lg">
-                {hintText}
+                👆 Touchez pour révéler le gagnant
+              </div>
+            </div>
+          )}
+          {/* Discreet "continue" hint on every non-start, non-awaiting-reveal
+              slide. Instagram-style: muted white on a faint tint, no pulse. */}
+          {showContinuerHint && (
+            <div className="absolute left-0 right-0 bottom-3 z-20 grid place-items-center pointer-events-none">
+              <div className="px-3 py-1.5 rounded-full bg-white/10 text-white/60 text-[12px] tracking-wide">
+                👆 Touchez pour continuer
               </div>
             </div>
           )}
@@ -449,6 +461,10 @@ function SectionTitle({ children, accent = 'green' }: { children: React.ReactNod
 function useMusic({ ceremony, muted, armed }: { ceremony: boolean; muted: boolean; armed: boolean }) {
   const anthem = useRef<HTMLAudioElement | null>(null);
   const award = useRef<HTMLAudioElement | null>(null);
+  // Track the ongoing fade timer so slide / mute / ceremony changes mid-fade
+  // cancel the previous chain instead of spawning a parallel one that would
+  // fight with the new chain over target.volume.
+  const fadeTimer = useRef<number | null>(null);
   useEffect(() => {
     if (!armed) return;
     const a = new Audio('/bilan/champions-anthem.mp3');
@@ -458,21 +474,42 @@ function useMusic({ ceremony, muted, armed }: { ceremony: boolean; muted: boolea
     // The "Commencer" tap is the user gesture that unlocks autoplay.
     a.play().catch(() => { /* file missing or autoplay denied */ });
     b.play().catch(() => { /* file missing or autoplay denied */ });
-    return () => { a.pause(); b.pause(); };
+    return () => {
+      if (fadeTimer.current !== null) {
+        window.clearTimeout(fadeTimer.current);
+        fadeTimer.current = null;
+      }
+      a.pause(); b.pause();
+    };
   }, [armed]);
   useEffect(() => {
     if (!armed) return;
+    if (fadeTimer.current !== null) {
+      window.clearTimeout(fadeTimer.current);
+      fadeTimer.current = null;
+    }
     const target = ceremony ? award.current : anthem.current;
     const other = ceremony ? anthem.current : award.current;
     if (!target || !other) return;
+    // Background music sits at ~25 % so it never fights the text.
+    const targetVol = muted ? 0 : 0.25;
     const step = () => {
       if (!target || !other) return;
-      const targetVol = muted ? 0 : 0.6;
-      target.volume = Math.min(target.volume + 0.04, targetVol);
-      other.volume = Math.max(other.volume - 0.04, 0);
-      if (target.volume < targetVol || other.volume > 0) setTimeout(step, 50);
+      target.volume = Math.min(target.volume + 0.02, targetVol);
+      other.volume = Math.max(other.volume - 0.02, 0);
+      if (target.volume < targetVol || other.volume > 0) {
+        fadeTimer.current = window.setTimeout(step, 50);
+      } else {
+        fadeTimer.current = null;
+      }
     };
     step();
+    return () => {
+      if (fadeTimer.current !== null) {
+        window.clearTimeout(fadeTimer.current);
+        fadeTimer.current = null;
+      }
+    };
   }, [ceremony, muted, armed]);
 }
 
@@ -900,8 +937,10 @@ const FlyChip = memo(function FlyChip({
         // opacity 0) during animation-delay. Without it the default `none`
         // fill-mode leaves it visible at the anchor point until the delay
         // elapses, so all late-delay chips stack at the top/left corner.
+        // No `will-change`: a transform animation gets its own compositor
+        // layer implicitly, and promoting 36 layers eagerly is what we are
+        // trying NOT to do on low-end Android GPUs.
         animation: `bilan-fly-${side} ${duration}s ${delay}s linear infinite backwards`,
-        willChange: 'transform, opacity',
       }}
     >
       <TeamLogo name={match.homeTeamName} logo={match.homeTeamLogo} small />
