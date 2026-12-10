@@ -145,19 +145,19 @@ export default function BilanOverlay({
   const me = data && session?.user?.id ? (data.personals[session.user.id] ?? null) : null;
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[9999] text-white"
-      style={{
-        // Dashboard backdrop: dim + blur what's underneath so the modal
-        // feel is clear; the overlay itself holds a 9:16 card that lets some
-        // edge show through on desktop.
-        background: backdrop === 'dashboard' ? 'rgba(4,8,6,0.85)' : '#000',
-        backdropFilter: backdrop === 'dashboard' ? 'blur(6px)' : undefined,
-        WebkitBackdropFilter: backdrop === 'dashboard' ? 'blur(6px)' : undefined,
-        paddingTop: 'env(safe-area-inset-top)',
-        paddingBottom: 'env(safe-area-inset-bottom)',
-      }}
-    >
+    <div className="fixed inset-0 z-[9999] text-white bg-black">
+      {/* Desktop-only: optional dim + blur over the dashboard behind us.
+          Mobile stays solid #000 (the card + strips cover the full viewport). */}
+      {backdrop === 'dashboard' && (
+        <div
+          className="hidden md:block absolute inset-0 pointer-events-none"
+          style={{
+            background: 'rgba(4,8,6,0.85)',
+            backdropFilter: 'blur(6px)',
+            WebkitBackdropFilter: 'blur(6px)',
+          }}
+        />
+      )}
       {err ? (
         <div className="h-full grid place-items-center p-6 text-center">
           <div>
@@ -316,54 +316,86 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
         <CloseIcon />
       </button>
 
-      <div
-        ref={cardRef}
-        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-[#0d0f0e] overflow-hidden select-none"
-        style={cardStyle()}
-        onPointerDown={onPointerDown}
-        onPointerUp={onPointerUp}
-        onPointerCancel={() => { setPaused(false); setHolding(false); touchStart.current = null; }}
-      >
-        <BackgroundBlobs />
-
-        {/* Instagram-style chrome — hidden while holding to pause. */}
+      {/* Instagram-style framing wrapper.
+          Mobile: vertical flex — thin top black strip (safe area + 8px),
+          the card filling the middle, bottom black strip (safe area + 60px)
+          hosting a muted "toopil.app" caption where IG shows its message bar.
+          Desktop: centres the 9:16 card in the viewport. */}
+      <div className="absolute inset-0 flex flex-col md:items-center md:justify-center z-10">
         <div
-          className="absolute left-0 right-0 top-0 z-30 transition-opacity duration-200"
-          style={{ opacity: holding ? 0 : 1, paddingTop: 'env(safe-area-inset-top)' }}
+          className="md:hidden flex-shrink-0 w-full"
+          style={{ height: 'calc(env(safe-area-inset-top) + 8px)' }}
+          aria-hidden
+        />
+
+        <div
+          ref={cardRef}
+          className="bilan-card"
+          onPointerDown={onPointerDown}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => { setPaused(false); setHolding(false); touchStart.current = null; }}
         >
-          <ProgressBars count={total} index={index} progress={elapsed} />
-          <StoryHeader
-            year={year}
-            muted={muted}
-            onToggleMute={() => setMuted(m => !m)}
-            onClose={onClose}
-          />
-        </div>
+          <BackgroundBlobs />
 
-        <div className="absolute inset-0 z-10 pointer-events-none" style={{ paddingTop: '68px', paddingBottom: '16px' }}>
-          <SlideRenderer
-            slide={slide}
-            data={data}
-            awardRevealed={awardRevealed}
-            year={year}
-            onStart={() => { setStarted(true); setIndex(i => (i === 0 ? 1 : i)); }}
+          {/* Subtle dark top gradient so chrome stays readable on every slide. */}
+          <div
+            className="absolute inset-x-0 top-0 h-[90px] z-20 pointer-events-none transition-opacity duration-200"
+            style={{
+              opacity: holding ? 0 : 1,
+              background: 'linear-gradient(to bottom, rgba(0,0,0,0.55), rgba(0,0,0,0))',
+            }}
+            aria-hidden
           />
-        </div>
 
-        {/* Reveal pill — only on award slides, only until the tap fires. */}
-        {isAward && !awardRevealed && elapsed >= 0.98 && (
-          <div className="absolute left-0 right-0 bottom-6 z-20 grid place-items-center pointer-events-none">
-            <div className="px-5 py-3 rounded-full bg-white text-[#0d0f0e] font-extrabold text-sm animate-pulse shadow-lg">
-              👆 Touchez pour révéler le gagnant
+          {/* Instagram-style chrome — inside the card, over its top edge.
+              Hidden while holding to pause. */}
+          <div
+            className="absolute inset-x-0 top-0 z-30 transition-opacity duration-200"
+            style={{ opacity: holding ? 0 : 1 }}
+          >
+            <div className="px-2 pt-2">
+              <ProgressBars count={total} index={index} progress={elapsed} />
             </div>
+            <StoryHeader
+              year={year}
+              muted={muted}
+              onToggleMute={() => setMuted(m => !m)}
+              onClose={onClose}
+            />
           </div>
-        )}
 
-        {paused && !isStart && (
-          <div className="absolute inset-0 grid place-items-center z-20 pointer-events-none">
-            <div className="text-6xl opacity-40">⏸</div>
+          <div className="absolute inset-0 z-10 pointer-events-none" style={{ paddingTop: '72px', paddingBottom: '16px' }}>
+            <SlideRenderer
+              slide={slide}
+              data={data}
+              awardRevealed={awardRevealed}
+              year={year}
+              onStart={() => { setStarted(true); setIndex(i => (i === 0 ? 1 : i)); }}
+            />
           </div>
-        )}
+
+          {/* Reveal pill — only on award slides, only until the tap fires. */}
+          {isAward && !awardRevealed && elapsed >= 0.98 && (
+            <div className="absolute left-0 right-0 bottom-6 z-20 grid place-items-center pointer-events-none">
+              <div className="px-5 py-3 rounded-full bg-white text-[#0d0f0e] font-extrabold text-sm animate-pulse shadow-lg">
+                👆 Touchez pour révéler le gagnant
+              </div>
+            </div>
+          )}
+
+          {paused && !isStart && (
+            <div className="absolute inset-0 grid place-items-center z-20 pointer-events-none">
+              <div className="text-6xl opacity-40">⏸</div>
+            </div>
+          )}
+        </div>
+
+        <div
+          className="md:hidden flex-shrink-0 w-full flex items-center justify-center text-[11px] opacity-40 tracking-wide"
+          style={{ height: 'calc(env(safe-area-inset-bottom) + 60px)' }}
+        >
+          toopil.app · Le Bilan {year}
+        </div>
       </div>
     </>
   );
@@ -371,28 +403,18 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
 
 const REVEAL_TAIL = 2.5; // extra seconds after the winner reveal before auto-advance
 
-function cardStyle(): React.CSSProperties {
-  // 9:16 card, filling the viewport on narrow screens, letterboxed on desktop.
-  return {
-    aspectRatio: '9 / 16',
-    height: 'min(100dvh, calc(100vw * 16 / 9))',
-    width: 'auto',
-    maxWidth: '100vw',
-    maxHeight: '100dvh',
-    boxShadow: '0 0 60px rgba(0,0,0,.6)',
-    borderRadius: '12px',
-  };
-}
-
 // --- Header pieces -------------------------------------------------------
 
 const ProgressBars = memo(function ProgressBars({ count, index, progress }: { count: number; index: number; progress: number }) {
+  // h-[3px] on the row so segments have a non-zero content height (the padding
+  // sits on the outer wrapper). Done segments read full, the current one fills
+  // over time, future ones empty.
   return (
-    <div className="flex gap-[3px] px-2 pt-2 h-1" aria-hidden>
+    <div className="flex gap-[3px] h-[3px]" aria-hidden>
       {Array.from({ length: count }, (_, i) => {
         const p = i < index ? 1 : i === index ? progress : 0;
         return (
-          <div key={i} className="flex-1 rounded-full overflow-hidden" style={{ background: 'rgba(255,255,255,0.3)' }}>
+          <div key={i} className="flex-1 rounded-full overflow-hidden" style={{ background: 'rgba(255,255,255,0.35)' }}>
             <div
               className="h-full bg-white rounded-full"
               style={{ width: `${Math.round(p * 100)}%`, transition: 'width 60ms linear' }}
