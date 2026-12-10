@@ -233,10 +233,15 @@ function compRef(c: BilanInputCompetition): CompetitionRef {
   return { id: c.id, name: c.name, logo: c.logo, sportType: c.sportType };
 }
 
-/** Standings for one competition, restricted to its games in-scope. Ties share
- *  position (same rule as `computeStandingsAtDate`): totalPoints desc →
- *  exactScores desc → shooters asc. "Shooters" (missed bets) only matter when
- *  the competition is completed, matching the Historique rule. */
+/** Standings for one competition — same tie-break chain as
+ *  `lib/classement.ts.computeStandingsAtDate`, so the podium shown here
+ *  matches "Historique des Compétitions" and awards that count podium
+ *  positions (Éternel Dauphin, Abonné au podium) read from the exact same
+ *  numbers. Ties share position (1, 1, 3, …). Chain:
+ *    totalPoints desc → exactScores desc → shooters asc →
+ *    (completed only) totalScoreDifference asc.
+ *  `totalScoreDifference` = sum over the user's bets of
+ *  |score1 - homeScore| + |score2 - awayScore|. */
 function standingsFor(
   compId: string,
   games: ReadonlyArray<BilanInputGame>,
@@ -246,20 +251,30 @@ function standingsFor(
   completed: boolean,
 ): PodiumEntry[] {
   const userById = new Map(users.map(u => [u.id, u]));
-  const gameIds = new Set(games.map(g => g.id));
-  type S = { userId: string; totalPoints: number; exactScores: number; shooters: number };
+  const gameById = new Map<string, BilanInputGame>();
+  for (const g of games) gameById.set(g.id, g);
+  type S = {
+    userId: string; totalPoints: number; exactScores: number;
+    shooters: number; totalScoreDifference: number;
+  };
   const stats = new Map<string, S>();
   for (const cu of competitionUsers) {
     if (cu.competitionId !== compId) continue;
-    stats.set(cu.userId, { userId: cu.userId, totalPoints: 0, exactScores: 0, shooters: 0 });
+    stats.set(cu.userId, {
+      userId: cu.userId, totalPoints: 0, exactScores: 0,
+      shooters: 0, totalScoreDifference: 0,
+    });
   }
   const betCount = new Map<string, number>();
   for (const b of bets) {
-    if (!gameIds.has(b.gameId)) continue;
+    const g = gameById.get(b.gameId);
+    if (!g) continue;
     const s = stats.get(b.userId);
     if (!s) continue;
     s.totalPoints += b.points;
     if (b.points === 3) s.exactScores += 1;
+    s.totalScoreDifference +=
+      Math.abs(b.score1 - g.homeScore) + Math.abs(b.score2 - g.awayScore);
     betCount.set(b.userId, (betCount.get(b.userId) ?? 0) + 1);
   }
   const totalGames = games.length;
@@ -270,7 +285,8 @@ function standingsFor(
   arr.sort((a, b) => {
     if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
     if (b.exactScores !== a.exactScores) return b.exactScores - a.exactScores;
-    if (completed) return a.shooters - b.shooters;
+    if (a.shooters !== b.shooters) return a.shooters - b.shooters;
+    if (completed) return a.totalScoreDifference - b.totalScoreDifference;
     return 0;
   });
   const out: PodiumEntry[] = [];
@@ -279,8 +295,8 @@ function standingsFor(
   for (let i = 0; i < arr.length; i++) {
     const r = arr[i];
     const key = completed
-      ? `${r.totalPoints}|${r.exactScores}|${r.shooters}`
-      : `${r.totalPoints}|${r.exactScores}`;
+      ? `${r.totalPoints}|${r.exactScores}|${r.shooters}|${r.totalScoreDifference}`
+      : `${r.totalPoints}|${r.exactScores}|${r.shooters}`;
     if (key !== lastKey) {
       pos = i + 1;
       lastKey = key;
@@ -326,10 +342,15 @@ export function computeBilan(input: BilanInput): BilanOutput {
   }
 
   // -------- Numbers ------------------------------------------------------
+  // Matches / bets / points cover EVERY in-year game across the competitions
+  // shown on the "4 compétitions" slide (so rugby's Six Nations contributes
+  // too). Toopils stay football-only — a rugby "toopil" is a different beast
+  // (any-draw bets rarely match huge rugby score lines), and the slide says
+  // "un toopil = un score exact [football]".
   const numbers: YearNumbers = {
-    matches: yearFootballGames.length,
-    bets: footballBets.length,
-    points: footballBets.reduce((s, b) => s + b.points, 0),
+    matches: yearGames.length,
+    bets: yearBets.length,
+    points: yearBets.reduce((s, b) => s + b.points, 0),
     toopils: footballBets.filter(b => b.points >= 3).length,
   };
 
@@ -722,6 +743,40 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     return out;
   };
 
+  /** Variant that sorts by a primary key, uses a secondary key as a silent
+   *  tie-break (only for ordering; ties on the PRIMARY still share rank). Used
+   *  for "Prono le plus fou" to put the most-lopsided score first within a
+   *  tie — a 7-0 reads louder than a 4-3 at the same total. */
+  const topNWithSecondarySort = <T,>(
+    items: T[],
+    primary: (x: T) => number,
+    secondary: (x: T) => number,
+    direction: 'desc' | 'asc',
+    n: number,
+  ): Array<T & { rank: number }> => {
+    const mul = direction === 'desc' ? -1 : 1;
+    const sorted = items.slice().sort((a, b) => {
+      const dp = mul * (primary(a) - primary(b));
+      if (dp !== 0) return dp;
+      return mul * (secondary(a) - secondary(b));
+    });
+    const out: Array<T & { rank: number }> = [];
+    let lastKey: number | null = null;
+    let rank = 0;
+    let placed = 0;
+    for (const item of sorted) {
+      const k = primary(item);
+      if (lastKey === null || k !== lastKey) {
+        rank = placed + 1;
+      }
+      if (rank > n) break;
+      out.push(Object.assign({}, item, { rank }));
+      placed++;
+      lastKey = k;
+    }
+    return out;
+  };
+
   const perUser = Array.from(map.values()).filter(u => u.betCount > 0);
   const median = (xs: number[]): number => {
     if (xs.length === 0) return 0;
@@ -730,12 +785,20 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     return s.length % 2 === 1 ? s[m] : (s[m - 1] + s[m]) / 2;
   };
 
-  // --- 1. Prono le plus fou — biggest total-goals prediction -------------
+  // --- 1. Prono le plus fou — biggest total-goals prediction.
+  // Tied totals? More-lopsided score goes first (7-0 before 4-3): makes for a
+  // louder ceremony reveal. Ties on the primary (total goals) still share rank.
   const pronoFouPool = perUser
     .filter(u => u.maxGoalsBet !== null)
-    .map(u => ({ userId: u.userId, label: u.maxGoalsBet!.label, tot: u.maxGoalsBet!.tot }));
-  const pronoFou = topNWithTiesSimple(pronoFouPool, p => p.tot, 'desc', 4)
-    .map(p => asNom(p.userId, `${p.tot} buts · ${p.label}`, p.tot, p.rank));
+    .map(u => ({
+      userId: u.userId,
+      label: u.maxGoalsBet!.label,
+      tot: u.maxGoalsBet!.tot,
+      diff: u.maxGoalsBet!.diff,
+    }));
+  const pronoFou = topNWithSecondarySort(
+    pronoFouPool, p => p.tot, p => p.diff, 'desc', 4,
+  ).map(p => asNom(p.userId, `${p.tot} buts · ${p.label}`, p.tot, p.rank));
 
   // --- 2. Optimiste — most goals predicted per match ---------------------
   const optimistePool = perUser.map(u => ({ userId: u.userId, avg: u.goalsSum / u.betCount }));
@@ -818,7 +881,13 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     const actual = outcomeFromScore(g.homeScore, g.awayScore);
     if (actual === majority) continue; // majority was right — no surprise
     for (const b of gBets) {
-      if (b.points < 1) continue;
+      // Gate on the bet's PREDICTED outcome equalling actual — not on
+      // `b.points >= 1`. A final-winner +5 bonus bet is stored as 0-0 with
+      // 5 points (see lib/award-final-winner-points.ts), so its predicted
+      // outcome is D regardless of who actually won the final. The
+      // points-based gate would wrongly count that bonus as a surprise
+      // when the final wasn't a draw.
+      if (outcomeFromScore(b.score1, b.score2) !== actual) continue;
       upsetByUser.set(b.userId, (upsetByUser.get(b.userId) ?? 0) + 1);
     }
   }
