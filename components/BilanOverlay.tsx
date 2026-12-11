@@ -746,32 +746,40 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
       );
     }
     case 'festival': {
-      const totalGoals = data.festival[0].homeScore + data.festival[0].awayScore;
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <SectionTitle>Le festival de buts</SectionTitle>
           <div className="text-xl sm:text-2xl font-extrabold mt-2 mb-4" style={{ animation: entrance(FADE_UP, '0.2s') }}>
-            Les matchs les plus fous de {year}
+            Les matchs les plus prolifiques de {year}
           </div>
           <div className="flex flex-col gap-3 w-full max-w-sm">
-            {data.festival.map((m, i) => (
-              <div
-                key={i}
-                className="rounded-2xl bg-white/5 border border-white/10 p-3 flex items-center justify-center gap-3"
-                style={{ animation: entrance(FADE_RIGHT, `${0.45 + i * 0.25}s`) }}
-              >
-                <TeamLogo name={m.homeTeamName} logo={m.homeTeamLogo} />
-                <div className="text-xs sm:text-sm flex-1 text-right truncate">{m.homeTeamName}</div>
-                <div className="font-black text-2xl sm:text-3xl text-[#F5C542]">
-                  <CountInt to={m.homeScore} dur={0.9} delayMs={450 + i * 250 + 300} />-<CountInt to={m.awayScore} dur={0.9} delayMs={450 + i * 250 + 300} />
+            {data.festival.map((m, i) => {
+              const cardDelayMs = 450 + i * 250;
+              const total = m.homeScore + m.awayScore;
+              return (
+                <div
+                  key={i}
+                  className="rounded-2xl bg-white/5 border border-white/10 p-3 flex flex-col items-center gap-1"
+                  style={{ animation: entrance(FADE_RIGHT, `${cardDelayMs / 1000}s`) }}
+                >
+                  <div className="flex items-center justify-center gap-3 w-full">
+                    <TeamLogo name={m.homeTeamName} logo={m.homeTeamLogo} />
+                    <div className="text-xs sm:text-sm flex-1 text-right truncate">{m.homeTeamName}</div>
+                    <div className="font-black text-2xl sm:text-3xl text-[#F5C542]">
+                      <CountInt to={m.homeScore} dur={0.9} delayMs={cardDelayMs + 300} />-<CountInt to={m.awayScore} dur={0.9} delayMs={cardDelayMs + 300} />
+                    </div>
+                    <div className="text-xs sm:text-sm flex-1 text-left truncate">{m.awayTeamName}</div>
+                    <TeamLogo name={m.awayTeamName} logo={m.awayTeamLogo} />
+                  </div>
+                  {/* Per-card total — computed from THIS match's home+away, so a
+                      split pair (4-6 / 1-9) each show their real 10 instead of
+                      a single aggregate line that could mid-count-up at 9. */}
+                  <div className="text-[11px] opacity-60 font-semibold">
+                    <CountInt to={total} dur={0.9} delayMs={cardDelayMs + 350} /> buts
+                  </div>
                 </div>
-                <div className="text-xs sm:text-sm flex-1 text-left truncate">{m.awayTeamName}</div>
-                <TeamLogo name={m.awayTeamName} logo={m.awayTeamLogo} />
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 text-sm opacity-70" style={{ animation: entrance(FADE_UP, `${0.45 + data.festival.length * 0.25 + 0.4}s`) }}>
-            <CountInt to={totalGoals} dur={1.0} delayMs={(0.45 + data.festival.length * 0.25 + 0.4) * 1000 + 200} /> buts&nbsp;!
+              );
+            })}
           </div>
         </div>
       );
