@@ -11,6 +11,7 @@ import {
   type BilanInputUser,
   type BilanInputCompetitionUser,
   type BilanOutput,
+  type NextGame,
 } from '../../../lib/bilan';
 import { shortenAvatarUrl } from '../../../lib/avatar';
 
@@ -42,8 +43,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const now = Date.now();
   const cached = cache.get(year);
   if (cached && cached.expiresAt > now) {
+    // The bilan body itself can stay cached, but nextGame has to be live so
+    // "Rendez-vous le …" never points at a game that has already kicked off.
+    const nextGame = await fetchNextGame();
     res.setHeader('Cache-Control', 'private, max-age=60');
-    return res.json(cached.body);
+    return res.json({ ...cached.body, nextGame });
   }
 
   try {
@@ -183,10 +187,45 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const body = computeBilan(input);
 
     cache.set(year, { expiresAt: now + CACHE_TTL_MS, body });
+    const nextGame = await fetchNextGame();
     res.setHeader('Cache-Control', 'private, max-age=60');
-    return res.json(body);
+    return res.json({ ...body, nextGame });
   } catch (error) {
     console.error('Error computing bilan:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
+}
+
+/**
+ * Earliest UPCOMING game with date > now(), across all competitions. Ties
+ * (same kickoff) broken by game id so the pick stays stable within a day.
+ */
+async function fetchNextGame(): Promise<NextGame | null> {
+  const g = await prisma.game.findFirst({
+    where: {
+      status: 'UPCOMING',
+      date: { gt: new Date() },
+      AND: [
+        { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
+        { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
+      ],
+    },
+    orderBy: [{ date: 'asc' }, { id: 'asc' }],
+    select: {
+      date: true,
+      homeTeam: { select: { name: true, logo: true } },
+      awayTeam: { select: { name: true, logo: true } },
+      competition: { select: { name: true, logo: true } },
+    },
+  });
+  if (!g) return null;
+  return {
+    date: g.date.toISOString(),
+    homeTeamName: g.homeTeam.name,
+    homeTeamLogo: g.homeTeam.logo,
+    awayTeamName: g.awayTeam.name,
+    awayTeamLogo: g.awayTeam.logo,
+    competitionName: g.competition.name,
+    competitionLogo: g.competition.logo,
+  };
 }

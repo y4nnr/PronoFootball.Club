@@ -24,7 +24,7 @@
 import { useSession } from 'next-auth/react';
 import { useEffect, useMemo, useRef, useState, useCallback, memo } from 'react';
 import { createPortal } from 'react-dom';
-import type { BilanOutput, PersonalBilan, CompetitionPodium, Award } from '../lib/bilan';
+import type { BilanOutput, PersonalBilan, CompetitionPodium, Award, AwardMatchContext, NextGame } from '../lib/bilan';
 
 // ---- Slide model --------------------------------------------------------
 
@@ -828,7 +828,8 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
       );
     case 'personal':
       return <PersonalSlide personal={slide.personal} year={year} />;
-    case 'outro':
+    case 'outro': {
+      const ng = data.nextGame ?? null;
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <div className="text-lg sm:text-xl font-extrabold leading-tight opacity-90" style={{ animation: entrance(FADE_UP, '0.1s') }}>
@@ -836,14 +837,17 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
             {data.numbers.bets.toLocaleString('fr-FR')} pronos<br />
             {data.numbers.toopils} toopils
           </div>
-          <div className="font-black text-4xl sm:text-5xl leading-tight mt-8" style={{ animation: entrance(FADE_UP, '0.5s') }}>
-            On remet ça<br />en <span className="text-[#34d399]">{year + 1}</span> ?
-          </div>
-          <div className="mt-8 px-6 py-3 rounded-full bg-[#00A36C] text-[#04140d] font-extrabold tracking-wider text-sm" style={{ animation: entrance(POP_IN, '1.0s') }}>
+          {ng ? <NextGameBlock game={ng} fallbackYear={year} /> : (
+            <div className="font-black text-4xl sm:text-5xl leading-tight mt-8" style={{ animation: entrance(FADE_UP, '0.5s') }}>
+              On remet ça<br />en <span className="text-[#34d399]">{year + 1}</span> ?
+            </div>
+          )}
+          <div className="mt-8 px-6 py-3 rounded-full bg-[#00A36C] text-[#04140d] font-extrabold tracking-wider text-sm" style={{ animation: entrance(POP_IN, ng ? '1.4s' : '1.0s') }}>
             toopil.app
           </div>
         </div>
       );
+    }
   }
 }
 
@@ -939,6 +943,87 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
  *   • animDone=true snaps straight to the hero view (right-tap during the
  *     animation triggers this via the player frame).
  */
+/**
+ * Prono-le-plus-fou hero: the bet as a big green number, then a compact
+ * festival-style match card with the actual final score (smaller), then one
+ * muted line "Prono : 7-0 · Mondial 2026 · 14 juin". Only rendered when the
+ * award carries match context (lib/bilan.ts populates it exclusively for
+ * the 'prono-fou' award — other awards render the plain `value` line).
+ */
+/**
+ * Outro's "Rendez-vous le …" block, driven by the earliest upcoming game
+ * across all competitions. Date rendered in Europe/Paris so the user sees
+ * the kickoff day the way they'd show up for it. Falls back to the literal
+ * "On remet ça en {year+1} ?" inline when the API returns no nextGame.
+ */
+function NextGameBlock({ game, fallbackYear: _fallbackYear }: { game: NextGame; fallbackYear: number }) {
+  const dt = new Date(game.date);
+  const parisLong = new Intl.DateTimeFormat('fr-FR', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Paris',
+  }).format(dt);
+  // Split so the year gets its own green span.
+  const parts = parisLong.match(/^(.+?)\s+(\d{4})$/);
+  const dayMonth = parts ? parts[1] : parisLong;
+  const yr = parts ? parts[2] : '';
+  const shortComp = shortCompetitionName(game.competitionName);
+  return (
+    <div className="mt-8 flex flex-col items-center">
+      <div className="font-black text-4xl sm:text-5xl leading-tight" style={{ animation: entrance(FADE_UP, '0.5s') }}>
+        Rendez-vous le
+      </div>
+      <div className="font-black text-4xl sm:text-5xl leading-tight mt-1 text-[#34d399]" style={{ animation: entrance(POP_IN, '0.85s') }}>
+        {dayMonth} {yr}
+      </div>
+      <div className="mt-3 text-[13px] text-white/60 flex items-center justify-center gap-1.5 flex-wrap max-w-[95%]" style={{ animation: entrance(FADE_UP, '1.15s') }}>
+        {game.competitionLogo && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={game.competitionLogo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] p-[1px]" />
+        )}
+        <span>{shortComp}</span>
+        <span aria-hidden>·</span>
+        <span>{game.homeTeamName} – {game.awayTeamName}</span>
+      </div>
+    </div>
+  );
+}
+
+function PronoFouHero({ match: m }: { match: AwardMatchContext }) {
+  const shortName = shortCompetitionName(m.competitionName);
+  return (
+    <>
+      {/* Hero: the bet. The PRONO is what makes the story — it dominates. */}
+      <div
+        className="mt-2 font-black leading-none text-[#34d399]"
+        style={{ fontSize: 'clamp(44px, 14vw, 60px)' }}
+      >
+        {m.betScore}
+      </div>
+      {/* Compact match card — festival shell. Final score in gold, smaller
+          than the hero bet above it. */}
+      <div className="mt-3 w-full rounded-2xl bg-white/5 border border-white/10 p-2.5 flex items-center justify-center gap-2">
+        <TeamLogo name={m.homeTeamName} logo={m.homeTeamLogo} small />
+        <div className="text-[11px] flex-1 text-right truncate">{m.homeTeamName}</div>
+        <div className="font-extrabold text-base text-[#F5C542]">
+          {m.homeScore}-{m.awayScore}
+        </div>
+        <div className="text-[11px] flex-1 text-left truncate">{m.awayTeamName}</div>
+        <TeamLogo name={m.awayTeamName} logo={m.awayTeamLogo} small />
+      </div>
+      <div className="mt-2 text-[12px] text-white/60 flex items-center justify-center gap-1.5 flex-wrap max-w-[95%]">
+        <span>Prono&nbsp;: {m.betScore}</span>
+        <span aria-hidden>·</span>
+        {m.competitionLogo && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={m.competitionLogo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] p-[1px]" />
+        )}
+        <span>{shortName}</span>
+        <span aria-hidden>·</span>
+        <span>{formatDateFr(m.date, 'short')}</span>
+      </div>
+    </>
+  );
+}
+
 function AwardSlide({ award, revealed, animDone, onAnimDone }: {
   award: Award;
   revealed: boolean;
@@ -1028,13 +1113,25 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
       <div className="h-full flex flex-col items-center text-center px-5 pt-6">
         {header}
         <div className="mt-5 flex-1 w-full max-w-sm">
-          <div className="flex flex-col items-center justify-center h-full gap-4 animate-[fadeInUp_0.4s_both]">
+          <div className="flex flex-col items-center justify-center h-full gap-3 animate-[fadeInUp_0.4s_both]">
             {winners.map(n => (
-              <div key={n.userId} className="flex flex-col items-center">
+              <div key={n.userId} className="flex flex-col items-center w-full">
                 <div className="text-2xl mb-1">🏆</div>
-                <Avatar name={n.userName} url={n.profilePictureUrl} size={140} glow />
+                <Avatar
+                  name={n.userName}
+                  url={n.profilePictureUrl}
+                  size={n.match ? 110 : 140}
+                  glow
+                />
                 <div className="mt-3 font-black text-2xl sm:text-3xl">{n.userName}</div>
-                <div className="mt-1 text-lg font-extrabold text-[#34d399]">{n.value}</div>
+                {n.match ? (
+                  <PronoFouHero match={n.match} />
+                ) : (
+                  // valueLong takes over on the hero only (Le Prévoyant uses it
+                  // to switch "52 h avant" → "2 j 4 h avant"); grid + count-up
+                  // keep the shorter `value` so the counter can parse it.
+                  <div className="mt-1 text-lg font-extrabold text-[#34d399]">{n.valueLong ?? n.value}</div>
+                )}
               </div>
             ))}
             {losers.length > 0 && (

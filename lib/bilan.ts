@@ -152,6 +152,29 @@ export interface AwardNominee extends PersonRef {
   value: string;                 // human-readable number ("451 pronos", "1,83 buts/match"…)
   rank: number;                  // 1..N (ties share rank)
   numericValue: number;          // raw sort key (for the UI to reveal in order)
+  /** Longer, final-state value that replaces `value` on the award hero view
+   *  only. Pre-reveal grid and the count-up frame use the simpler `value`
+   *  (so the shared-rate counter can still parse its leading number). Set
+   *  when the hero wants richer phrasing — e.g. "2 j 4 h avant" instead of
+   *  "52 h avant" on Le Prévoyant. */
+  valueLong?: string;
+  /** Award-specific match context. Currently only populated for 'prono-fou'
+   *  so the UI can render the actual game the bet was on (and the final
+   *  score) under the winner. Undefined on every other award. */
+  match?: AwardMatchContext;
+}
+
+export interface AwardMatchContext {
+  homeTeamName: string;
+  homeTeamLogo: string | null;
+  awayTeamName: string;
+  awayTeamLogo: string | null;
+  homeScore: number;             // final score — what actually happened
+  awayScore: number;
+  betScore: string;              // e.g. "7-0" — what the user predicted
+  date: string;                  // yyyy-mm-dd
+  competitionName: string;
+  competitionLogo: string | null;
 }
 
 export interface Award {
@@ -176,6 +199,16 @@ export interface PersonalBilan {
   awardNominations: string[];    // award titles where the viewer is a nominee but not a winner
 }
 
+export interface NextGame {
+  date: string;                        // ISO 8601 UTC, so the client can render Europe/Paris
+  homeTeamName: string;
+  homeTeamLogo: string | null;
+  awayTeamName: string;
+  awayTeamLogo: string | null;
+  competitionName: string;
+  competitionLogo: string | null;
+}
+
 export interface BilanOutput {
   year: number;
   generatedAt: string;
@@ -193,6 +226,11 @@ export interface BilanOutput {
   topActualScore: ScoreCount;           // most frequent final score
   awards: Award[];                      // the 13 awards in the order from build_data.py
   personals: Record<string, PersonalBilan>; // keyed by userId
+  /** Earliest UPCOMING game with date > now(), across all competitions. Used
+   *  by the outro slide ("Rendez-vous le …"). Populated by the API route at
+   *  request time rather than by computeBilan, so the heavy bilan cache
+   *  doesn't freeze it. Null when there's nothing upcoming. */
+  nextGame?: NextGame | null;
 }
 
 // ---------- Helpers -------------------------------------------------------
@@ -666,6 +704,7 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     competitionUsers, competitions, podiums, inProgressPodium,
   } = ctx;
   const userById = new Map(users.map(u => [u.id, u]));
+  const compById = new Map(competitions.map(c => [c.id, c]));
 
   // Shared setup: per-user aggregates over the football, year bets.
   type UB = {
@@ -675,7 +714,7 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     pointsSum: number;
     correctResults: number;     // points >= 1
     toopils: number;            // points >= 3
-    maxGoalsBet: { tot: number; label: string; diff: number } | null;
+    maxGoalsBet: { tot: number; label: string; diff: number; gameId: string } | null;
     submittedBeforeGame: number;    // bets with createdAt < game.date
     lastHourBets: number;           // bets < 1h before kickoff
     hoursBeforeGame: number[];      // for median
@@ -705,7 +744,7 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     if (b.points >= 3) u.toopils += 1;
     if (!u.maxGoalsBet || tot > u.maxGoalsBet.tot ||
         (tot === u.maxGoalsBet.tot && Math.abs(b.score1 - b.score2) > u.maxGoalsBet.diff)) {
-      u.maxGoalsBet = { tot, label: `${b.score1}-${b.score2}`, diff: Math.abs(b.score1 - b.score2) };
+      u.maxGoalsBet = { tot, label: `${b.score1}-${b.score2}`, diff: Math.abs(b.score1 - b.score2), gameId: b.gameId };
     }
     if (b.createdAt < g.date) {
       u.submittedBeforeGame += 1;
@@ -792,6 +831,15 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     return s.length % 2 === 1 ? s[m] : (s[m - 1] + s[m]) / 2;
   };
 
+  // Human-readable hours-before-kickoff for Le Prévoyant's hero.
+  // "2 j 4 h avant" / "2 j avant" when ≥ 24 h, else "18 h avant".
+  const fmtHoursAvantLong = (hours: number): string => {
+    if (hours < 24) return `${hours} h avant`;
+    const d = Math.floor(hours / 24);
+    const h = hours % 24;
+    return h === 0 ? `${d} j avant` : `${d} j ${h} h avant`;
+  };
+
   // --- 1. Prono le plus fou — biggest total-goals prediction, then biggest
   // |home − away| diff as a tie-break on RANK (not just order), so the
   // ceremony has a clear winner: 7-0 ranks 1, 6-1 ranks 2, 4-3 ranks 3 even
@@ -804,10 +852,28 @@ function computeAwards(ctx: AwardsCtx): Award[] {
       label: u.maxGoalsBet!.label,
       tot: u.maxGoalsBet!.tot,
       diff: u.maxGoalsBet!.diff,
+      gameId: u.maxGoalsBet!.gameId,
     }));
   const pronoFou = topNWithUniqueRank(
     pronoFouPool, p => p.tot, p => p.diff, 'desc', 4,
-  ).map(p => asNom(p.userId, `${p.tot} buts · ${p.label}`, p.tot, p.rank));
+  ).map(p => {
+    const base = asNom(p.userId, `${p.tot} buts · ${p.label}`, p.tot, p.rank);
+    const g = gameById.get(p.gameId);
+    if (!g) return base;
+    const match: AwardMatchContext = {
+      homeTeamName: g.homeTeamName,
+      homeTeamLogo: g.homeTeamLogo,
+      awayTeamName: g.awayTeamName,
+      awayTeamLogo: g.awayTeamLogo,
+      homeScore: g.homeScore,
+      awayScore: g.awayScore,
+      betScore: p.label,
+      date: dayKey(g.date),
+      competitionName: compById.get(g.competitionId)?.name ?? 'Compétition',
+      competitionLogo: compById.get(g.competitionId)?.logo ?? null,
+    };
+    return { ...base, match };
+  });
 
   // --- 2. Optimiste — most goals predicted per match ---------------------
   const optimistePool = perUser.map(u => ({ userId: u.userId, avg: u.goalsSum / u.betCount }));
@@ -828,8 +894,15 @@ function computeAwards(ctx: AwardsCtx): Award[] {
   const prevoyantPool = perUser
     .filter(u => u.hoursBeforeGame.length > 0)
     .map(u => ({ userId: u.userId, h: median(u.hoursBeforeGame) }));
+  // Short "52 h avant" for the count-up frame (so formatCountSample's leading
+  // number parses cleanly); long "2 j 4 h avant" for the final hero view
+  // when the median is ≥ 24 h, via valueLong.
   const prevoyant = topNWithTiesSimple(prevoyantPool, p => p.h, 'desc', 4)
-    .map(p => asNom(p.userId, `${Math.round(p.h)} h avant`, Math.round(p.h), p.rank));
+    .map(p => {
+      const hours = Math.round(p.h);
+      const base = asNom(p.userId, `${hours} h avant`, hours, p.rank);
+      return { ...base, valueLong: fmtHoursAvantLong(hours) };
+    });
 
   // --- 6. Distrait — games the user was in but didn't bet on -------------
   // Per-user missed count across the year's football competitions they joined.
@@ -858,7 +931,7 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     userId: uid, n: s.missed,
   }));
   const distrait = topNWithTiesSimple(distraitPool, p => p.n, 'desc', 4)
-    .map(p => asNom(p.userId, `${p.n} matchs`, p.n, p.rank));
+    .map(p => asNom(p.userId, `${p.n} match${p.n > 1 ? 's' : ''} oublié${p.n > 1 ? 's' : ''}`, p.n, p.rank));
 
   // --- 7. Fidèle — fewest forgotten bets (reverse of Distrait) -----------
   const fidelePool = Array.from(missedByUser.entries())
@@ -971,25 +1044,25 @@ function computeAwards(ctx: AwardsCtx): Award[] {
       description: "Bons résultats quand la majorité avait parié autre chose",
       winners: 1, nominees: chasseur },
     { id: 'optimiste', emoji: '💥', title: "L'Optimiste",
-      description: 'Le plus de buts prévus par match',
+      description: 'Le plus de buts pronostiqués par match',
       winners: 1, nominees: optimiste },
     { id: 'betonneur', emoji: '🧱', title: 'Le Bétonneur',
-      description: 'Le moins de buts prévus par match',
+      description: 'Le moins de buts pronostiqués par match',
       winners: 1, nominees: betonneur },
     { id: 'prono-fou', emoji: '🤪', title: 'Le Prono le plus fou',
       description: 'Le plus de buts dans un seul prono',
       winners: 1, nominees: pronoFou },
     { id: 'dernier-moment', emoji: '⏰', title: 'Le Dernier Moment',
-      description: "Pronos posés moins d'1 h avant le coup d'envoi",
+      description: "Pronos placés moins d'1 h avant le coup d'envoi",
       winners: 1, nominees: dernier },
     { id: 'prevoyant', emoji: '🗓️', title: 'Le Prévoyant',
-      description: "Temps habituel entre le prono et le coup d'envoi",
+      description: 'Place ses pronos le plus tôt avant les matchs',
       winners: 1, nominees: prevoyant },
     { id: 'distrait', emoji: '👻', title: 'Le Distrait',
-      description: 'Matchs sans prono',
+      description: 'Le plus de matchs oubliés (sans prono)',
       winners: 1, nominees: distrait },
     { id: 'fidele', emoji: '🫡', title: 'Le Fidèle',
-      description: 'Matchs oubliés',
+      description: 'Le moins de matchs oubliés',
       winners: 1, nominees: fidele },
     { id: 'dauphin', emoji: '🥈', title: "L'Éternel Dauphin",
       description: 'Deuxièmes places sur l\'année',
