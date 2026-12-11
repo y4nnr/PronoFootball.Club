@@ -830,12 +830,13 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
       return <PersonalSlide personal={slide.personal} year={year} />;
     case 'outro': {
       const ng = data.nextGame ?? null;
+      const joueurs = Object.keys(data.personals).length;
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <div className="text-lg sm:text-xl font-extrabold leading-tight opacity-90" style={{ animation: entrance(FADE_UP, '0.1s') }}>
-            {Object.keys(data.personals).length} joueurs<br />
-            {data.numbers.bets.toLocaleString('fr-FR')} pronos<br />
-            {data.numbers.toopils} toopils
+            {joueurs} {joueurs === 1 ? 'joueur' : 'joueurs'}<br />
+            {data.numbers.bets.toLocaleString('fr-FR')} {data.numbers.bets === 1 ? 'prono' : 'pronos'}<br />
+            {data.numbers.toopils} {data.numbers.toopils === 1 ? 'toopil' : 'toopils'}
           </div>
           {ng ? <NextGameBlock game={ng} fallbackYear={year} /> : (
             <div className="font-black text-4xl sm:text-5xl leading-tight mt-8" style={{ animation: entrance(FADE_UP, '0.5s') }}>
@@ -974,14 +975,17 @@ function NextGameBlock({ game, fallbackYear: _fallbackYear }: { game: NextGame; 
       <div className="font-black text-4xl sm:text-5xl leading-tight mt-1 text-[#34d399]" style={{ animation: entrance(POP_IN, '0.85s') }}>
         {dayMonth} {yr}
       </div>
-      <div className="mt-3 text-[13px] text-white/60 flex items-center justify-center gap-1.5 flex-wrap max-w-[95%]" style={{ animation: entrance(FADE_UP, '1.15s') }}>
-        {game.competitionLogo && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={game.competitionLogo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] p-[1px]" />
-        )}
-        <span>{shortComp}</span>
-        <span aria-hidden>·</span>
-        <span>{game.homeTeamName} – {game.awayTeamName}</span>
+      {/* Two intentional lines so the comp + fixture read cleanly on narrow
+          phones instead of wrapping mid-flex with a dangling separator dot. */}
+      <div className="mt-3 text-[13px] text-white/60 flex flex-col items-center gap-1 max-w-[95%]" style={{ animation: entrance(FADE_UP, '1.15s') }}>
+        <div className="flex items-center justify-center gap-1.5">
+          {game.competitionLogo && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={game.competitionLogo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] p-[1px]" />
+          )}
+          <span>{shortComp}</span>
+        </div>
+        <div>{game.homeTeamName} – {game.awayTeamName}</div>
       </div>
     </div>
   );
