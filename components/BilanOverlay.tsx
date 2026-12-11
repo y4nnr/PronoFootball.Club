@@ -710,7 +710,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
       const d = data.mostPointsInADay[0];
       return (
         <DayStatSlide
-          title="Le plus de points en un jour"
+          title="Le plus de points en une journée"
           avatarUrl={d.profilePictureUrl}
           name={d.userName}
           numericValue={d.points}
