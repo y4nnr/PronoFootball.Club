@@ -13,7 +13,7 @@
  *         Commencer button) → "👆 Touchez pour continuer".
  *       - On an award slide after the reveal, the continuer hint appears 2 s
  *         after the reveal tap.
- *   • Audio is a single looping bed (inspiring-chill) with fade-in on start,
+ *   • Audio is a single looping bed (chamber-strings) with fade-in on start,
  *     fade-out on close, and pause/resume when the tab is backgrounded.
  *
  * Mounts both from the dashboard banner (as a client-side modal) and from the
@@ -646,7 +646,7 @@ function useMusic({ muted, armed }: { muted: boolean; armed: boolean }) {
   useEffect(() => {
     if (!armed) return;
 
-    const el = new Audio('/bilan/inspiring-chill.mp3');
+    const el = new Audio('/bilan/chamber-strings.mp3');
     el.loop = true;
     el.volume = 0;
     track.current = el;
