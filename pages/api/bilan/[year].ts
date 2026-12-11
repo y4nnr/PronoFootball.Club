@@ -199,12 +199,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 /**
  * Earliest UPCOMING game with date > now(), across all competitions. Ties
  * (same kickoff) broken by game id so the pick stays stable within a day.
+ *
+ * The competition info is shown on the outro only when every upcoming game
+ * on that same Paris calendar day belongs to the same competition; when
+ * several comps play that day, competitionName/Logo come back null so the
+ * banner doesn't single out just one of them.
  */
+const parisDateKey = (d: Date) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+
 async function fetchNextGame(): Promise<NextGame | null> {
+  const now = new Date();
   const g = await prisma.game.findFirst({
     where: {
       status: 'UPCOMING',
-      date: { gt: new Date() },
+      date: { gt: now },
       AND: [
         { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
         { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
@@ -213,19 +222,36 @@ async function fetchNextGame(): Promise<NextGame | null> {
     orderBy: [{ date: 'asc' }, { id: 'asc' }],
     select: {
       date: true,
-      homeTeam: { select: { name: true, logo: true } },
-      awayTeam: { select: { name: true, logo: true } },
+      competitionId: true,
       competition: { select: { name: true, logo: true } },
     },
   });
   if (!g) return null;
+
+  // A 48h window from the earliest upcoming game is enough to cover any
+  // game on the same Paris calendar day (DST transitions included), then
+  // the Paris date key is compared in JS so the "same day" check isn't
+  // tied to UTC midnight.
+  const windowEnd = new Date(g.date.getTime() + 48 * 60 * 60 * 1000);
+  const sameWindow = await prisma.game.findMany({
+    where: {
+      status: 'UPCOMING',
+      date: { gte: g.date, lt: windowEnd },
+      AND: [
+        { homeTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
+        { awayTeam: { name: { notIn: PLACEHOLDER_TEAM_NAMES } } },
+      ],
+    },
+    select: { date: true, competitionId: true },
+  });
+  const key = parisDateKey(g.date);
+  const sameDay = sameWindow.filter(x => parisDateKey(x.date) === key);
+  const distinctComps = new Set(sameDay.map(x => x.competitionId));
+  const singleComp = distinctComps.size === 1;
+
   return {
     date: g.date.toISOString(),
-    homeTeamName: g.homeTeam.name,
-    homeTeamLogo: g.homeTeam.logo,
-    awayTeamName: g.awayTeam.name,
-    awayTeamLogo: g.awayTeam.logo,
-    competitionName: g.competition.name,
-    competitionLogo: g.competition.logo,
+    competitionName: singleComp ? g.competition.name : null,
+    competitionLogo: singleComp ? g.competition.logo : null,
   };
 }

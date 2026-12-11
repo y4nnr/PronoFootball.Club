@@ -1071,7 +1071,7 @@ function NextGameBlock({ game, fallbackYear: _fallbackYear }: { game: NextGame; 
   const parts = parisLong.match(/^(.+?)\s+(\d{4})$/);
   const dayMonth = parts ? parts[1] : parisLong;
   const yr = parts ? parts[2] : '';
-  const shortComp = shortCompetitionName(game.competitionName);
+  const shortComp = game.competitionName ? shortCompetitionName(game.competitionName) : null;
   return (
     <div className="mt-8 flex flex-col items-center">
       <div className="font-black text-4xl sm:text-5xl leading-tight" style={{ animation: entrance(FADE_UP, '0.5s') }}>
@@ -1080,20 +1080,18 @@ function NextGameBlock({ game, fallbackYear: _fallbackYear }: { game: NextGame; 
       <div className="font-black text-4xl sm:text-5xl leading-tight mt-1 text-[#34d399]" style={{ animation: entrance(POP_IN, '0.85s') }}>
         {dayMonth} {yr}
       </div>
-      {/* Two intentional lines so the comp + fixture read cleanly on narrow
-          phones instead of wrapping mid-flex with a dangling separator dot. */}
-      {/* Two intentional lines so the comp + fixture read cleanly on narrow
-          phones instead of wrapping mid-flex with a dangling separator dot. */}
-      <div className={`mt-3 ${TEXT_SECONDARY} flex flex-col items-center gap-1 max-w-[95%]`} style={{ animation: entrance(FADE_UP, '1.15s') }}>
-        <div className="flex items-center justify-center gap-1.5">
+      {/* Competition line only — no fixture. The API nulls out competitionName
+          when several comps play that day so the outro doesn't single out one
+          of them. */}
+      {game.competitionName && (
+        <div className={`mt-3 ${TEXT_SECONDARY} flex items-center justify-center gap-1.5 max-w-[95%]`} style={{ animation: entrance(FADE_UP, '1.15s') }}>
           {game.competitionLogo && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={game.competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
           )}
           <span>{shortComp}</span>
         </div>
-        <div>{game.homeTeamName} – {game.awayTeamName}</div>
-      </div>
+      )}
     </div>
   );
 }

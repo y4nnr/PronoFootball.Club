@@ -201,11 +201,10 @@ export interface PersonalBilan {
 
 export interface NextGame {
   date: string;                        // ISO 8601 UTC, so the client can render Europe/Paris
-  homeTeamName: string;
-  homeTeamLogo: string | null;
-  awayTeamName: string;
-  awayTeamLogo: string | null;
-  competitionName: string;
+  // Competition shown only when every upcoming game on that same Paris day
+  // belongs to the same competition; otherwise null so the outro stays
+  // honest about there being several comps that day.
+  competitionName: string | null;
   competitionLogo: string | null;
 }
 
