@@ -13,8 +13,8 @@
  *         Commencer button) → "👆 Touchez pour continuer".
  *       - On an award slide after the reveal, the continuer hint appears 2 s
  *         after the reveal tap.
- *   • Audio stays on the same crossfade logic: anthem for most of the deck,
- *     ceremony track for the trophies ceremony + awards.
+ *   • Audio is a single looping bed (inspiring-chill) with fade-in on start,
+ *     fade-out on close, and pause/resume when the tab is backgrounded.
  *
  * Mounts both from the dashboard banner (as a client-side modal) and from the
  * /bilan/[year] page (as a page-level overlay that returns to /dashboard on
@@ -280,14 +280,10 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
     touchStart.current = null;
   };
 
-  // Music: fade between anthem and award-ceremonies tracks.
-  // Ceremony music covers chapter 3: its own separator, every award, and
-  // the king (Ballon d'Or) finale that now sits at the end of that chapter.
-  const inCeremony =
-    (slide.kind === 'chapter' && slide.id === 'ceremony') ||
-    isAward ||
-    slide.kind === 'king';
-  useMusic({ ceremony: inCeremony, muted, armed: started });
+  // Music: a single calm bed that loops through the whole Bilan, trophy
+  // ceremony included. The earlier anthem / award-ceremony split felt too
+  // aggressive — one soft track reads better under the text.
+  useMusic({ muted, armed: started });
 
   const onAwardAnimDone = useCallback(() => setAwardAnimDone(true), []);
 
@@ -644,27 +640,22 @@ function shortCompetitionName(full: string): string {
 
 // --- Music ---------------------------------------------------------------
 
-const MUSIC_TARGET_VOL = 0.12;    // calm bed under the text (was 0.25, felt loud)
+const MUSIC_TARGET_VOL = 0.12;    // calm bed under the text
 const MUSIC_FADE_IN_MS = 2500;    // very first ramp from silence
-const MUSIC_FADE_CROSS_MS = 1500; // ceremony crossfade and mute/unmute
+const MUSIC_FADE_MUTE_MS = 1500;  // mute / unmute ramp
 const MUSIC_FADE_OUT_MS = 1200;   // overlay close
 const MUSIC_FADE_RESUME_MS = 800; // returning from a backgrounded tab
 
-function useMusic({ ceremony, muted, armed }: { ceremony: boolean; muted: boolean; armed: boolean }) {
-  const anthem = useRef<HTMLAudioElement | null>(null);
-  const award = useRef<HTMLAudioElement | null>(null);
-  // rAF handle for the current fade chain. A new fade cancels the prior
-  // one so slide / mute / ceremony / visibility changes don't layer
-  // competing ramps on the same element.
+function useMusic({ muted, armed }: { muted: boolean; armed: boolean }) {
+  const track = useRef<HTMLAudioElement | null>(null);
+  // rAF handle for the current fade. A new fade cancels the prior one so
+  // mute / visibility changes don't layer competing ramps.
   const fadeRaf = useRef<number | null>(null);
-  // True once the initial silence→volume ramp has fired, so later flips
-  // use the shorter crossfade duration instead of the long first-start one.
+  // True once the initial silence→volume ramp has fired, so later mute
+  // flips use the shorter duration instead of the long first-start one.
   const hasFadedIn = useRef(false);
-  // Latest ceremony / muted values, for callbacks (visibility handlers)
-  // that are bound once at mount but need the current mode.
-  const ceremonyRef = useRef(ceremony);
+  // Latest muted value, for the visibility handler bound once at mount.
   const mutedRef = useRef(muted);
-  useEffect(() => { ceremonyRef.current = ceremony; }, [ceremony]);
   useEffect(() => { mutedRef.current = muted; }, [muted]);
   // Was the music audibly playing when the tab went to the background?
   // If so, resume on revisit. Nothing resumes if the user muted or closed.
@@ -673,15 +664,14 @@ function useMusic({ ceremony, muted, armed }: { ceremony: boolean; muted: boolea
   useEffect(() => {
     if (!armed) return;
 
-    const a = new Audio('/bilan/champions-anthem.mp3');
-    const b = new Audio('/bilan/award-ceremonies.mp3');
-    a.loop = true; b.loop = true; a.volume = 0; b.volume = 0;
-    anthem.current = a; award.current = b;
+    const el = new Audio('/bilan/inspiring-chill.mp3');
+    el.loop = true;
+    el.volume = 0;
+    track.current = el;
     hasFadedIn.current = false;
     pausedForHidden.current = false;
     // The "Commencer" tap is the user gesture that unlocks autoplay.
-    a.play().catch(() => { /* file missing or autoplay denied */ });
-    b.play().catch(() => { /* file missing or autoplay denied */ });
+    el.play().catch(() => { /* file missing or autoplay denied */ });
 
     const cancelFade = () => {
       if (fadeRaf.current !== null) {
@@ -691,28 +681,23 @@ function useMusic({ ceremony, muted, armed }: { ceremony: boolean; muted: boolea
     };
 
     const onHide = () => {
-      if (!anthem.current || !award.current) return;
-      // Snapshot whether anything was audible, so we only resume what the
-      // user hadn't already silenced via the mute button.
-      const active = ceremonyRef.current ? award.current : anthem.current;
-      pausedForHidden.current = active.volume > 0.001;
+      if (!track.current) return;
+      // Snapshot whether the track was audible, so we only resume what
+      // the user hadn't silenced via the mute button.
+      pausedForHidden.current = track.current.volume > 0.001;
       cancelFade();
-      anthem.current.pause(); award.current.pause();
+      track.current.pause();
     };
     const onShow = () => {
       if (document.hidden) return;
       if (!pausedForHidden.current) return;
-      if (!anthem.current || !award.current) return;
+      if (!track.current) return;
       pausedForHidden.current = false;
-      // Autoplay is still unlocked from the earlier user gesture, so these
-      // play() promises succeed after visibility returns on Android Chrome.
-      anthem.current.play().catch(() => {});
-      award.current.play().catch(() => {});
-      const target = ceremonyRef.current ? award.current : anthem.current;
-      const other = ceremonyRef.current ? anthem.current : award.current;
+      // Autoplay is still unlocked from the earlier user gesture, so this
+      // play() promise succeeds after visibility returns on Android Chrome.
+      track.current.play().catch(() => {});
       runFade([
-        { el: target, to: mutedRef.current ? 0 : MUSIC_TARGET_VOL },
-        { el: other, to: 0 },
+        { el: track.current, to: mutedRef.current ? 0 : MUSIC_TARGET_VOL },
       ], MUSIC_FADE_RESUME_MS);
     };
     const onVisibility = () => { if (document.hidden) onHide(); else onShow(); };
@@ -725,43 +710,34 @@ function useMusic({ ceremony, muted, armed }: { ceremony: boolean; muted: boolea
       window.removeEventListener('pagehide', onHide);
       cancelFade();
       // Smooth fade-out then release. The rAF keeps running after the
-      // component has unmounted — the Audio objects outlive React and
-      // get paused when the ramp reaches zero.
-      const startA = a.volume;
-      const startB = b.volume;
+      // component has unmounted — the Audio object outlives React and
+      // gets paused when the ramp reaches zero.
+      const start = el.volume;
       const t0 = performance.now();
       const stepOut = (now: number) => {
         const p = Math.min(1, (now - t0) / MUSIC_FADE_OUT_MS);
         const e = 1 - Math.pow(1 - p, 2); // ease-out
-        a.volume = startA * (1 - e);
-        b.volume = startB * (1 - e);
+        el.volume = start * (1 - e);
         if (p < 1) requestAnimationFrame(stepOut);
-        else { a.pause(); b.pause(); }
+        else el.pause();
       };
       requestAnimationFrame(stepOut);
-      anthem.current = null;
-      award.current = null;
+      track.current = null;
     };
   }, [armed]);
 
   useEffect(() => {
     if (!armed) return;
-    const a = anthem.current;
-    const b = award.current;
-    if (!a || !b) return;
-    const target = ceremony ? b : a;
-    const other = ceremony ? a : b;
-    const dur = hasFadedIn.current ? MUSIC_FADE_CROSS_MS : MUSIC_FADE_IN_MS;
+    const el = track.current;
+    if (!el) return;
+    const dur = hasFadedIn.current ? MUSIC_FADE_MUTE_MS : MUSIC_FADE_IN_MS;
     hasFadedIn.current = true;
-    runFade([
-      { el: target, to: muted ? 0 : MUSIC_TARGET_VOL },
-      { el: other, to: 0 },
-    ], dur);
-  }, [ceremony, muted, armed]);
+    runFade([{ el, to: muted ? 0 : MUSIC_TARGET_VOL }], dur);
+  }, [muted, armed]);
 
-  // Shared crossfade: rAF ease-in-out so volume ramps sound musical
-  // rather than linear. Cancels any in-flight fade so a new one doesn't
-  // fight it over the same elements.
+  // Shared fade: rAF ease-in-out so volume ramps sound musical rather
+  // than linear. Cancels any in-flight fade so a new one doesn't fight
+  // it over the same element.
   function runFade(targets: { el: HTMLAudioElement; to: number }[], durationMs: number) {
     if (fadeRaf.current !== null) {
       cancelAnimationFrame(fadeRaf.current);
