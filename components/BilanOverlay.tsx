@@ -32,7 +32,7 @@ type ChapterId = 'competitions' | 'numbers' | 'ceremony';
 
 type Slide =
   | { kind: 'intro-start' }
-  | { kind: 'chapter'; id: ChapterId; number: number; title: string; emoji: string; label: string; competitions?: ReadonlyArray<CompetitionRef> }
+  | { kind: 'chapter'; id: ChapterId; number: number; title: string; emoji: string; competitions?: ReadonlyArray<CompetitionRef> }
   | { kind: 'competitions' }
   | { kind: 'numbers' }
   | { kind: 'podium-completed'; podium: CompetitionPodium }
@@ -95,19 +95,11 @@ function buildSlides(data: BilanOutput, me: PersonalBilan | null): Slide[] {
     { id: 'numbers',      title: 'Les chiffres',     emoji: '⚽', slides: ch2 },
     { id: 'ceremony',     title: 'La cérémonie des trophées', emoji: '🏆', slides: ch3 },
   ];
-  // Football labels by position among the chapters actually shown — not the
-  // chapter's identity. Three shown = 1re / 2e mi-temps / prolongations; two
-  // shown = 1re / 2e; one shown = just 1re.
-  const footballLabel = (position: number): string => {
-    if (position === 1) return '1re mi-temps';
-    if (position === 2) return '2e mi-temps';
-    return 'prolongations';
-  };
   let num = 0;
   for (const c of chapters) {
     if (c.slides.length === 0) continue;
     num += 1;
-    s.push({ kind: 'chapter', id: c.id, number: num, title: c.title, emoji: c.emoji, label: footballLabel(num), competitions: c.competitions });
+    s.push({ kind: 'chapter', id: c.id, number: num, title: c.title, emoji: c.emoji, competitions: c.competitions });
     s.push(...c.slides);
   }
 
@@ -499,19 +491,15 @@ function SectionTitle({ children, accent = 'green', delay = '0s' }: { children: 
 }
 
 /**
- * Shared chapter separator used before each chapter (16h). The football
- * label ("1re mi-temps" / "2e mi-temps" / "prolongations") is picked by
- * buildSlides from the chapter's POSITION among the chapters actually
- * shown — skip an empty chapter and the next one still counts as "1re".
- * Replaces the old 'ceremony-intro' slide.
+ * Shared chapter separator used before each chapter: emoji on top, a
+ * hero-sized title under it, and (on chapter 1) the competition logos.
+ * No kicker — the title does the whole job.
  */
 function ChapterSlide({
-  label,
   title,
   emoji,
   competitions,
 }: {
-  label: string;
   title: string;
   emoji: string;
   competitions?: ReadonlyArray<CompetitionRef>;
@@ -519,20 +507,14 @@ function ChapterSlide({
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
       <div
-        className="text-[15px] sm:text-[16px] font-semibold tracking-[0.35em] uppercase text-white/80"
-        style={{ animation: entrance(FADE_UP, '0.15s') }}
-      >
-        {label}
-      </div>
-      <div
-        className="text-7xl sm:text-8xl mt-4"
-        style={{ animation: entrance(POP_IN, '0.45s') }}
+        className="text-7xl sm:text-8xl"
+        style={{ animation: entrance(POP_IN, '0.2s') }}
       >
         {emoji}
       </div>
       <div
-        className="font-black text-4xl sm:text-5xl leading-tight mt-4 max-w-sm"
-        style={{ animation: entrance(FADE_UP, '0.9s') }}
+        className="font-extrabold text-[clamp(44px,13vw,64px)] leading-[1.05] mt-5 max-w-[14ch] break-words"
+        style={{ animation: entrance(FADE_UP, '0.55s') }}
       >
         {title}
       </div>
@@ -546,13 +528,13 @@ function ChapterSlide({
                 src={c.logo}
                 alt=""
                 className="w-8 h-8 object-contain bg-white rounded p-[2px]"
-                style={{ animation: entrance(POP_IN, `${1.2 + i * 0.1}s`) }}
+                style={{ animation: entrance(POP_IN, `${0.9 + i * 0.1}s`) }}
               />
             ) : (
               <div
                 key={c.id}
                 className="w-8 h-8 bg-white/10 rounded grid place-items-center text-xs"
-                style={{ animation: entrance(POP_IN, `${1.2 + i * 0.1}s`) }}
+                style={{ animation: entrance(POP_IN, `${0.9 + i * 0.1}s`) }}
               >
                 🏆
               </div>
@@ -971,7 +953,6 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
     case 'chapter':
       return (
         <ChapterSlide
-          label={slide.label}
           title={slide.title}
           emoji={slide.emoji}
           competitions={slide.competitions}
