@@ -363,6 +363,33 @@ footer.footer-with-border {
   }
 }
 
+/* Dashboard bilan banner (light mode): a slow, faint white diagonal
+   shimmer sweep across the vivid green card so it reads as "lit", not
+   static. Hidden in dark mode (the dark gradient is kept exactly as it
+   was) and suppressed under prefers-reduced-motion. */
+.bilan-banner-shimmer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 40%;
+  background: linear-gradient(100deg, transparent 0%, rgba(255,255,255,0.14) 50%, transparent 100%);
+  pointer-events: none;
+  transform: translateX(0);
+}
+.dark .bilan-banner-shimmer::after { display: none; }
+@keyframes bilanBannerShimmer {
+  0%   { transform: translateX(0); }
+  60%  { transform: translateX(380%); }
+  100% { transform: translateX(380%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bilan-banner-shimmer::after {
+    animation: bilanBannerShimmer 7s ease-in-out infinite;
+  }
+}
+
 /* Seasonal Santa hat on the "Toopil.app" wordmark: one-time gentle wiggle
    on page load, then still at a slight tilt. Pivot is the bottom-left so
    it looks like the hat is settling on the letter it sits on. Respects

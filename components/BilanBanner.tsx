@@ -33,21 +33,21 @@ export default function BilanBanner() {
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="group relative block w-full text-left overflow-hidden rounded-2xl p-4 sm:p-5 bg-white border border-neutral-200/70 text-gray-900 shadow-modern hover:shadow-modern-lg transition-shadow dark:bg-gradient-to-br dark:from-[#00A36C] dark:via-[#0b5d43] dark:to-[#04140d] dark:text-white dark:border-transparent dark:shadow-lg dark:hover:shadow-xl"
+            className="group bilan-banner-shimmer relative block w-full text-left overflow-hidden rounded-2xl p-4 sm:p-5 text-white shadow-xl shadow-emerald-500/40 hover:shadow-emerald-500/50 transition-shadow bg-gradient-to-br from-[#047857] via-[#00A36C] to-[#0f766e] dark:bg-gradient-to-br dark:from-[#00A36C] dark:via-[#0b5d43] dark:to-[#04140d] dark:shadow-lg dark:shadow-black/40 dark:hover:shadow-xl"
             aria-label={`Ouvrir Le Bilan ${BILAN_YEAR}`}
           >
-            {/* Green accent bar on the left — light mode only */}
-            <div className="absolute left-0 top-0 bottom-0 w-1 bg-[#00A36C] dark:hidden" aria-hidden />
             <div className="relative">
-              <div className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-[#F5C542]/20 blur-3xl pointer-events-none hidden dark:block" aria-hidden />
+              {/* Gold glow blob — shared by light and dark so the banner has
+                  the same warm spark in both themes. */}
+              <div className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-[#F5C542]/25 blur-3xl pointer-events-none" aria-hidden />
               <div className="relative flex items-center justify-between gap-4">
                 <div className="flex-1 min-w-0">
-                  <div className="text-xs font-semibold tracking-[0.3em] uppercase text-[#00A36C] dark:text-white dark:opacity-80">Nouveau</div>
+                  <div className="text-xs font-semibold tracking-[0.3em] uppercase text-white/80">Nouveau</div>
                   <div className="text-lg sm:text-xl font-extrabold mt-1">🎉 Le Bilan {BILAN_YEAR} est là&nbsp;!</div>
-                  <div className="text-sm mt-1 text-gray-600 dark:text-white/90">Revivez votre année — matchs, toopils, trophées.</div>
+                  <div className="text-sm mt-1 text-white/90">Revivez votre année — matchs, toopils, trophées.</div>
                 </div>
                 <div className="flex-shrink-0">
-                  <span className="hidden sm:inline-block px-4 py-2 rounded-full bg-[#00A36C] text-white group-hover:bg-[#008a5b] transition font-extrabold text-sm dark:bg-white/15 dark:text-white dark:group-hover:bg-white/25">
+                  <span className="hidden sm:inline-block px-4 py-2 rounded-full bg-white text-[#047857] group-hover:bg-white/90 transition font-extrabold text-sm dark:bg-white/15 dark:text-white dark:group-hover:bg-white/25">
                     Commencer →
                   </span>
                 </div>
