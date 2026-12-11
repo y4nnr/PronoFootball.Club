@@ -24,29 +24,15 @@
 import { useSession } from 'next-auth/react';
 import { useEffect, useMemo, useRef, useState, useCallback, memo } from 'react';
 import { createPortal } from 'react-dom';
-import type { BilanOutput, PersonalBilan, CompetitionPodium, Award, AwardMatchContext, NextGame } from '../lib/bilan';
+import type { BilanOutput, PersonalBilan, CompetitionPodium, Award, AwardMatchContext, NextGame, CompetitionRef } from '../lib/bilan';
 
 // ---- Slide model --------------------------------------------------------
 
-type SlideKind =
-  | 'intro-start'
-  | 'competitions'
-  | 'numbers'
-  | 'podium-completed'
-  | 'king'
-  | 'most-points-day'
-  | 'best-day-average'
-  | 'festival'
-  | 'nobody-right'
-  | 'scores'
-  | 'ceremony-intro'
-  | 'award'
-  | 'podium-inprogress'
-  | 'personal'
-  | 'outro';
+type ChapterId = 'competitions' | 'numbers' | 'ceremony';
 
 type Slide =
   | { kind: 'intro-start' }
+  | { kind: 'chapter'; id: ChapterId; number: number; title: string; emoji: string; competitions?: ReadonlyArray<CompetitionRef> }
   | { kind: 'competitions' }
   | { kind: 'numbers' }
   | { kind: 'podium-completed'; podium: CompetitionPodium }
@@ -56,37 +42,67 @@ type Slide =
   | { kind: 'festival' }
   | { kind: 'nobody-right' }
   | { kind: 'scores' }
-  | { kind: 'ceremony-intro' }
   | { kind: 'award'; award: Award }
   | { kind: 'podium-inprogress'; podium: CompetitionPodium }
   | { kind: 'personal'; personal: PersonalBilan }
   | { kind: 'outro' };
 
+/**
+ * Three-chapter story (Task 16h):
+ *   1. "Les compétitions" — competitions summary + every podium (completed
+ *      THEN in-progress, since the latter is still a competition).
+ *   2. "Les chiffres" — year-in-numbers + king + day records + festival +
+ *      nobody-right + scores.
+ *   3. "La cérémonie des trophées" — every populated award.
+ * Each chapter is preceded by a ChapterSlide separator; empty chapters are
+ * skipped and the surviving separators keep sequential numbering.
+ */
 function buildSlides(data: BilanOutput, me: PersonalBilan | null): Slide[] {
   const s: Slide[] = [];
   s.push({ kind: 'intro-start' });
-  if (data.competitions.length > 0) s.push({ kind: 'competitions' });
-  s.push({ kind: 'numbers' });
+
+  // Chapter 1 — competitions.
+  const ch1: Slide[] = [];
+  if (data.competitions.length > 0) ch1.push({ kind: 'competitions' });
   for (const p of data.podiums) {
     if (p.entries.length === 0) continue;
-    s.push({ kind: 'podium-completed', podium: p });
-  }
-  if (data.kingOfYear.length > 0) s.push({ kind: 'king' });
-  if (data.mostPointsInADay.length > 0) s.push({ kind: 'most-points-day' });
-  if (data.bestDayAverage.length > 0) s.push({ kind: 'best-day-average' });
-  if (data.festival.length > 0) s.push({ kind: 'festival' });
-  if (data.nobodyRightCount > 0) s.push({ kind: 'nobody-right' });
-  if (data.topBetScore.count > 0 || data.topActualScore.count > 0) s.push({ kind: 'scores' });
-  if (data.awards.some(a => a.nominees.length > 0)) {
-    s.push({ kind: 'ceremony-intro' });
-    for (const award of data.awards) {
-      if (award.nominees.length === 0) continue;
-      s.push({ kind: 'award', award });
-    }
+    ch1.push({ kind: 'podium-completed', podium: p });
   }
   if (data.inProgressPodium && data.inProgressPodium.entries.length > 0) {
-    s.push({ kind: 'podium-inprogress', podium: data.inProgressPodium });
+    ch1.push({ kind: 'podium-inprogress', podium: data.inProgressPodium });
   }
+
+  // Chapter 2 — numbers & records. King moved out of here into chapter 3 as
+  // the grand finale (16h add-on), so this chapter is just the stats block.
+  const ch2: Slide[] = [];
+  ch2.push({ kind: 'numbers' });
+  if (data.mostPointsInADay.length > 0) ch2.push({ kind: 'most-points-day' });
+  if (data.bestDayAverage.length > 0) ch2.push({ kind: 'best-day-average' });
+  if (data.festival.length > 0) ch2.push({ kind: 'festival' });
+  if (data.nobodyRightCount > 0) ch2.push({ kind: 'nobody-right' });
+  if (data.topBetScore.count > 0 || data.topActualScore.count > 0) ch2.push({ kind: 'scores' });
+
+  // Chapter 3 — awards ceremony, closed by the Ballon d'Or as the finale.
+  const ch3: Slide[] = [];
+  for (const award of data.awards) {
+    if (award.nominees.length === 0) continue;
+    ch3.push({ kind: 'award', award });
+  }
+  if (data.kingOfYear.length > 0) ch3.push({ kind: 'king' });
+
+  const chapters: ReadonlyArray<{ id: ChapterId; title: string; emoji: string; competitions?: ReadonlyArray<CompetitionRef>; slides: Slide[] }> = [
+    { id: 'competitions', title: 'Les compétitions', emoji: '🏟️', competitions: data.competitions, slides: ch1 },
+    { id: 'numbers',      title: 'Les chiffres',     emoji: '📊', slides: ch2 },
+    { id: 'ceremony',     title: 'La cérémonie des trophées', emoji: '🏆', slides: ch3 },
+  ];
+  let num = 0;
+  for (const c of chapters) {
+    if (c.slides.length === 0) continue;
+    num += 1;
+    s.push({ kind: 'chapter', id: c.id, number: num, title: c.title, emoji: c.emoji, competitions: c.competitions });
+    s.push(...c.slides);
+  }
+
   if (me) s.push({ kind: 'personal', personal: me });
   s.push({ kind: 'outro' });
   return s;
@@ -257,7 +273,12 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   };
 
   // Music: fade between anthem and award-ceremonies tracks.
-  const inCeremony = slide.kind === 'ceremony-intro' || isAward;
+  // Ceremony music covers chapter 3: its own separator, every award, and
+  // the king (Ballon d'Or) finale that now sits at the end of that chapter.
+  const inCeremony =
+    (slide.kind === 'chapter' && slide.id === 'ceremony') ||
+    isAward ||
+    slide.kind === 'king';
   useMusic({ ceremony: inCeremony, muted, armed: started });
 
   const onAwardAnimDone = useCallback(() => setAwardAnimDone(true), []);
@@ -469,6 +490,72 @@ function SectionTitle({ children, accent = 'green', delay = '0s' }: { children: 
       }}
     >
       {children}
+    </div>
+  );
+}
+
+/**
+ * Shared chapter separator used before each chapter (16h). Numbering is
+ * sequential over the chapters actually shown — buildSlides skips empty
+ * chapters and renumbers the rest, so the separator just renders what it's
+ * given. Replaces the old 'ceremony-intro' slide (chapter 3 keeps the same
+ * 🏆 + "La cérémonie des trophées" look).
+ */
+function ChapterSlide({
+  number,
+  title,
+  emoji,
+  competitions,
+}: {
+  number: number;
+  title: string;
+  emoji: string;
+  competitions?: ReadonlyArray<CompetitionRef>;
+}) {
+  return (
+    <div className="h-full flex flex-col items-center justify-center text-center px-6">
+      <div
+        className="text-xs font-semibold tracking-[0.4em] uppercase text-white/60"
+        style={{ animation: entrance(FADE_UP, '0.15s') }}
+      >
+        Chapitre {number}
+      </div>
+      <div
+        className="text-7xl sm:text-8xl mt-4"
+        style={{ animation: entrance(POP_IN, '0.45s') }}
+      >
+        {emoji}
+      </div>
+      <div
+        className="font-black text-4xl sm:text-5xl leading-tight mt-4 max-w-sm"
+        style={{ animation: entrance(FADE_UP, '0.9s') }}
+      >
+        {title}
+      </div>
+      {competitions && competitions.length > 0 && (
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2 max-w-sm">
+          {competitions.map((c, i) => (
+            c.logo ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                key={c.id}
+                src={c.logo}
+                alt=""
+                className="w-8 h-8 object-contain bg-white rounded p-[2px]"
+                style={{ animation: entrance(POP_IN, `${1.2 + i * 0.1}s`) }}
+              />
+            ) : (
+              <div
+                key={c.id}
+                className="w-8 h-8 bg-white/10 rounded grid place-items-center text-xs"
+                style={{ animation: entrance(POP_IN, `${1.2 + i * 0.1}s`) }}
+              >
+                🏆
+              </div>
+            )
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -810,12 +897,14 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
           </div>
         </div>
       );
-    case 'ceremony-intro':
+    case 'chapter':
       return (
-        <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <div className="text-7xl sm:text-8xl mb-6" style={{ animation: entrance(POP_IN, '0.2s') }}>🏆</div>
-          <div className="font-black text-4xl sm:text-5xl leading-tight" style={{ animation: entrance(FADE_UP, '0.7s') }}>La cérémonie<br />des trophées</div>
-        </div>
+        <ChapterSlide
+          number={slide.number}
+          title={slide.title}
+          emoji={slide.emoji}
+          competitions={slide.competitions}
+        />
       );
     case 'award':
       return (
