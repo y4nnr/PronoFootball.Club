@@ -1120,16 +1120,20 @@ function PronoFouHero({ match: m }: { match: AwardMatchContext }) {
         <div className="text-[11px] flex-1 text-left truncate">{m.awayTeamName}</div>
         <TeamLogo name={m.awayTeamName} logo={m.awayTeamLogo} small />
       </div>
-      <div className={`mt-2 ${TEXT_SECONDARY} flex items-center justify-center gap-1.5 flex-wrap max-w-[95%]`}>
-        <span>Prono&nbsp;: {m.betScore}</span>
-        <span aria-hidden>·</span>
-        {m.competitionLogo && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={m.competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
-        )}
-        <span>{shortName}</span>
-        <span aria-hidden>·</span>
-        <span>{formatDateFr(m.date, 'short')}</span>
+      {/* Two intentional lines so the comp info on line 1 and the date on
+          line 2 never leave a dangling separator dot when the bigger 16i
+          text wraps mid-flex. */}
+      <div className={`mt-2 ${TEXT_SECONDARY} flex flex-col items-center gap-1 max-w-[95%]`}>
+        <div className="flex items-center justify-center gap-1.5 flex-wrap">
+          <span>Prono&nbsp;: {m.betScore}</span>
+          <span aria-hidden>·</span>
+          {m.competitionLogo && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={m.competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
+          )}
+          <span>{shortName}</span>
+        </div>
+        <div>{formatDateFr(m.date, 'short')}</div>
       </div>
     </>
   );
@@ -1539,19 +1543,23 @@ function DayStatSlide<R extends { userId: string; userName: string; profilePictu
           </span>
           <span className="text-[20px] font-extrabold text-white/75">{unit}</span>
         </div>
+        {/* Two intentional lines — same fix as the outro's NextGameBlock. Date
+            + comp on line 1, "X pts en Y matchs" / "en Y matchs" on line 2,
+            no trailing separator dot. */}
         <div
-          className={`mt-3 ${TEXT_SECONDARY} flex items-center justify-center gap-1.5 flex-wrap max-w-[90%]`}
+          className={`mt-3 ${TEXT_SECONDARY} flex flex-col items-center gap-1 max-w-[90%]`}
           style={{ animation: entrance(FADE_UP, DELAY_CONTEXT) }}
         >
-          <span>{formatDateFr(date, 'short')}</span>
-          <span aria-hidden>·</span>
-          {competitionLogo && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
-          )}
-          <span>{shortName}</span>
-          <span aria-hidden>·</span>
-          <span>{tail}</span>
+          <div className="flex items-center justify-center gap-1.5 flex-wrap">
+            <span>{formatDateFr(date, 'short')}</span>
+            <span aria-hidden>·</span>
+            {competitionLogo && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
+            )}
+            <span>{shortName}</span>
+          </div>
+          <div>{tail}</div>
         </div>
       </div>
 
