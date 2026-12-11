@@ -9,7 +9,7 @@
  * Scope rules (same as in `build_data.py`):
  *   - Awards and raw-year records are FOOTBALL only. Rugby is in the
  *     competitions list and its podium (Six Nations) so the story keeps
- *     feeling complete, but the "roi de l'année", "meilleure journée",
+ *     feeling complete, but the "Ballon d'Or de l'année", "meilleure journée",
  *     awards, etc. would be meaningless on tiny 15-game samples.
  *   - Per-game points come from `Bet.points` (3 exact / 1 outcome / 0
  *     otherwise for football). Final-winner bonuses (+5) are already baked

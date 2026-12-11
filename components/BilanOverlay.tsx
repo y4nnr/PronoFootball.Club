@@ -672,7 +672,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
       // and durations stay locked to PodiumSlide.
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <SectionTitle>Le roi de l'année {year}</SectionTitle>
+          <SectionTitle>Le Ballon d'Or de l'année</SectionTitle>
           {/* Runners-up first, aligned under the (yet-to-appear) king. Rendered
               above the king in source order so the DOM reads left-to-right
               2 / 3, but the delays make 3 land first. */}
