@@ -32,7 +32,7 @@ type ChapterId = 'competitions' | 'numbers' | 'ceremony';
 
 type Slide =
   | { kind: 'intro-start' }
-  | { kind: 'chapter'; id: ChapterId; number: number; title: string; emoji: string; competitions?: ReadonlyArray<CompetitionRef> }
+  | { kind: 'chapter'; id: ChapterId; number: number; title: string; emoji: string; label: string; competitions?: ReadonlyArray<CompetitionRef> }
   | { kind: 'competitions' }
   | { kind: 'numbers' }
   | { kind: 'podium-completed'; podium: CompetitionPodium }
@@ -92,14 +92,22 @@ function buildSlides(data: BilanOutput, me: PersonalBilan | null): Slide[] {
 
   const chapters: ReadonlyArray<{ id: ChapterId; title: string; emoji: string; competitions?: ReadonlyArray<CompetitionRef>; slides: Slide[] }> = [
     { id: 'competitions', title: 'Les compétitions', emoji: '🏟️', competitions: data.competitions, slides: ch1 },
-    { id: 'numbers',      title: 'Les chiffres',     emoji: '📊', slides: ch2 },
+    { id: 'numbers',      title: 'Les chiffres',     emoji: '⚽', slides: ch2 },
     { id: 'ceremony',     title: 'La cérémonie des trophées', emoji: '🏆', slides: ch3 },
   ];
+  // Football labels by position among the chapters actually shown — not the
+  // chapter's identity. Three shown = 1re / 2e mi-temps / prolongations; two
+  // shown = 1re / 2e; one shown = just 1re.
+  const footballLabel = (position: number): string => {
+    if (position === 1) return '1re mi-temps';
+    if (position === 2) return '2e mi-temps';
+    return 'prolongations';
+  };
   let num = 0;
   for (const c of chapters) {
     if (c.slides.length === 0) continue;
     num += 1;
-    s.push({ kind: 'chapter', id: c.id, number: num, title: c.title, emoji: c.emoji, competitions: c.competitions });
+    s.push({ kind: 'chapter', id: c.id, number: num, title: c.title, emoji: c.emoji, label: footballLabel(num), competitions: c.competitions });
     s.push(...c.slides);
   }
 
@@ -495,19 +503,19 @@ function SectionTitle({ children, accent = 'green', delay = '0s' }: { children: 
 }
 
 /**
- * Shared chapter separator used before each chapter (16h). Numbering is
- * sequential over the chapters actually shown — buildSlides skips empty
- * chapters and renumbers the rest, so the separator just renders what it's
- * given. Replaces the old 'ceremony-intro' slide (chapter 3 keeps the same
- * 🏆 + "La cérémonie des trophées" look).
+ * Shared chapter separator used before each chapter (16h). The football
+ * label ("1re mi-temps" / "2e mi-temps" / "prolongations") is picked by
+ * buildSlides from the chapter's POSITION among the chapters actually
+ * shown — skip an empty chapter and the next one still counts as "1re".
+ * Replaces the old 'ceremony-intro' slide.
  */
 function ChapterSlide({
-  number,
+  label,
   title,
   emoji,
   competitions,
 }: {
-  number: number;
+  label: string;
   title: string;
   emoji: string;
   competitions?: ReadonlyArray<CompetitionRef>;
@@ -515,10 +523,10 @@ function ChapterSlide({
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
       <div
-        className="text-xs font-semibold tracking-[0.4em] uppercase text-white/60"
+        className="text-[15px] sm:text-[16px] font-semibold tracking-[0.35em] uppercase text-white/80"
         style={{ animation: entrance(FADE_UP, '0.15s') }}
       >
-        Chapitre {number}
+        {label}
       </div>
       <div
         className="text-7xl sm:text-8xl mt-4"
@@ -698,10 +706,10 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
     case 'intro-start':
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6 pointer-events-auto">
-          <div className="text-xs font-semibold tracking-[0.4em] uppercase opacity-70 mb-3" style={{ animation: entrance(FADE_UP, '0.1s') }}>Toopil présente</div>
+          <div className="text-[13px] font-semibold tracking-[0.4em] uppercase text-white/75 mb-3" style={{ animation: entrance(FADE_UP, '0.1s') }}>Toopil présente</div>
           <div className="font-black text-5xl sm:text-6xl leading-none" style={{ animation: entrance(FADE_UP, '0.35s') }}>LE BILAN</div>
           <div className="font-black text-7xl sm:text-8xl leading-none text-[#34d399] mt-1" style={{ animation: entrance(POP_IN, '0.6s') }}>{year}</div>
-          <p className="mt-6 text-base sm:text-lg opacity-85 max-w-sm" style={{ animation: entrance(FADE_UP, '1.0s') }}>
+          <p className={`mt-6 ${TEXT_SECONDARY} max-w-sm`} style={{ animation: entrance(FADE_UP, '1.0s') }}>
             Une année de pronos.
           </p>
           <button
@@ -746,7 +754,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
             <Stat n={data.numbers.points}   label="points"  delayMs={700} />
             <Stat n={data.numbers.toopils}  label="toopils" delayMs={850} gold />
           </div>
-          <div className="mt-6 text-sm opacity-70" style={{ animation: entrance(FADE_UP, '1.1s') }}>(un toopil = un score exact)</div>
+          <div className={`mt-6 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, '1.1s') }}>(un toopil = un score exact)</div>
         </div>
       );
     case 'podium-completed':
@@ -768,13 +776,13 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
               {second && (
                 <div className="flex flex-col items-center" style={{ animation: podiumAnim(FADE_UP, '0.9s') }}>
                   <Avatar name={second.userName} url={second.profilePictureUrl} size={60} />
-                  <div className="mt-1 text-sm opacity-80"><b>2.</b> {second.userName} · {second.points}</div>
+                  <div className={`mt-1 ${TEXT_SECONDARY}`}><b>2.</b> {second.userName} · {second.points}</div>
                 </div>
               )}
               {third && (
                 <div className="flex flex-col items-center" style={{ animation: podiumAnim(FADE_UP, '0.2s') }}>
                   <Avatar name={third.userName} url={third.profilePictureUrl} size={56} />
-                  <div className="mt-1 text-sm opacity-80"><b>3.</b> {third.userName} · {third.points}</div>
+                  <div className={`mt-1 ${TEXT_SECONDARY}`}><b>3.</b> {third.userName} · {third.points}</div>
                 </div>
               )}
             </div>
@@ -786,7 +794,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
               <Avatar name={first.userName} url={first.profilePictureUrl} size={160} glow />
             </div>
             <div className="font-black text-4xl sm:text-5xl mt-4">👑 {first.userName}</div>
-            <div className="mt-3 text-base sm:text-lg opacity-85">
+            <div className={`mt-3 ${TEXT_SECONDARY}`}>
               <b className="text-[#34d399]">{first.points}</b> points · <b className="text-[#F5C542]">{first.toopils}</b> toopils
             </div>
           </div>
@@ -851,17 +859,17 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
                 >
                   <div className="flex items-center justify-center gap-3 w-full">
                     <TeamLogo name={m.homeTeamName} logo={m.homeTeamLogo} />
-                    <div className="text-xs sm:text-sm flex-1 text-right truncate">{m.homeTeamName}</div>
+                    <div className="text-[15px] font-semibold flex-1 text-right truncate">{m.homeTeamName}</div>
                     <div className="font-black text-2xl sm:text-3xl text-[#F5C542]">
                       <CountInt to={m.homeScore} dur={0.9} delayMs={cardDelayMs + 300} />-<CountInt to={m.awayScore} dur={0.9} delayMs={cardDelayMs + 300} />
                     </div>
-                    <div className="text-xs sm:text-sm flex-1 text-left truncate">{m.awayTeamName}</div>
+                    <div className="text-[15px] font-semibold flex-1 text-left truncate">{m.awayTeamName}</div>
                     <TeamLogo name={m.awayTeamName} logo={m.awayTeamLogo} />
                   </div>
                   {/* Per-card total — computed from THIS match's home+away, so a
                       split pair (4-6 / 1-9) each show their real 10 instead of
                       a single aggregate line that could mid-count-up at 9. */}
-                  <div className="text-[11px] opacity-60 font-semibold">
+                  <div className={`${TEXT_SECONDARY} font-semibold`}>
                     <CountInt to={total} dur={0.9} delayMs={cardDelayMs + 350} /> buts
                   </div>
                 </div>
@@ -879,7 +887,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
           <div className="w-full max-w-sm">
             <SectionTitle>Le prono le plus joué</SectionTitle>
             <div className="font-black text-7xl sm:text-8xl mt-3" style={{ animation: entrance(POP_IN, '0.3s') }}>{data.topBetScore.label}</div>
-            <div className="mt-2 text-sm opacity-80" style={{ animation: entrance(FADE_UP, '0.6s') }}>
+            <div className={`mt-2 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, '0.6s') }}>
               pronostiqué <b className="text-[#34d399]"><CountInt to={data.topBetScore.count} dur={1.0} delayMs={700} /></b> fois en {year}
             </div>
           </div>
@@ -891,7 +899,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
           <div className="w-full max-w-sm">
             <SectionTitle accent="gold" delay="1.7s">Le score final le plus fréquent</SectionTitle>
             <div className="font-black text-7xl sm:text-8xl mt-3 text-[#F5C542]" style={{ animation: entrance(POP_IN, '2.0s') }}>{data.topActualScore.label}</div>
-            <div className="mt-2 text-sm opacity-80" style={{ animation: entrance(FADE_UP, '2.3s') }}>
+            <div className={`mt-2 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, '2.3s') }}>
               <b><CountInt to={data.topActualScore.count} dur={1.0} delayMs={2400} /></b> matchs sur <CountInt to={data.numbers.matches} dur={1.0} delayMs={2400} /> ont fini sur ce score
             </div>
           </div>
@@ -900,7 +908,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
     case 'chapter':
       return (
         <ChapterSlide
-          number={slide.number}
+          label={slide.label}
           title={slide.title}
           emoji={slide.emoji}
           competitions={slide.competitions}
@@ -958,6 +966,14 @@ const podiumAnim = (spec: { anim: string; dur: string }, delay: string) =>
 // entrance staggers below.
 const entrance = podiumAnim;
 
+// Shared secondary-text class (16i). 15 px at 375 px wide, ~16 px on larger
+// phones; white at 75 % so it reads cleanly on the dark backdrop. Used on
+// every subtitle, context line, muted date, "Nommés : …" caption, and other
+// supporting copy. Exceptions: the StoryHeader (Le Bilan 2026 / Toopil) and
+// the bottom "toopil.app · Le Bilan 2026" caption, which keep their small
+// chrome-sized text.
+const TEXT_SECONDARY = 'text-[15px] sm:text-[16px] text-white/75 leading-snug';
+
 function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProgress: boolean }) {
   const first = podium.entries.filter(e => e.position === 1);
   const second = podium.entries.filter(e => e.position === 2);
@@ -1009,10 +1025,10 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
         </div>
       </div>
       {tieAtFirst && (
-        <div className="mt-6 text-xs opacity-70 max-w-xs">Égalité à la 1ʳᵉ place</div>
+        <div className={`mt-6 ${TEXT_SECONDARY} max-w-xs`}>Égalité à la 1ʳᵉ place</div>
       )}
       {inProgress && (
-        <div className="mt-4 text-xs opacity-70 max-w-xs">Rien n'est joué : la suite en janvier</div>
+        <div className={`mt-4 ${TEXT_SECONDARY} max-w-xs`}>Rien n'est joué : la suite en janvier</div>
       )}
     </div>
   );
@@ -1066,11 +1082,13 @@ function NextGameBlock({ game, fallbackYear: _fallbackYear }: { game: NextGame; 
       </div>
       {/* Two intentional lines so the comp + fixture read cleanly on narrow
           phones instead of wrapping mid-flex with a dangling separator dot. */}
-      <div className="mt-3 text-[13px] text-white/60 flex flex-col items-center gap-1 max-w-[95%]" style={{ animation: entrance(FADE_UP, '1.15s') }}>
+      {/* Two intentional lines so the comp + fixture read cleanly on narrow
+          phones instead of wrapping mid-flex with a dangling separator dot. */}
+      <div className={`mt-3 ${TEXT_SECONDARY} flex flex-col items-center gap-1 max-w-[95%]`} style={{ animation: entrance(FADE_UP, '1.15s') }}>
         <div className="flex items-center justify-center gap-1.5">
           {game.competitionLogo && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={game.competitionLogo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] p-[1px]" />
+            <img src={game.competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
           )}
           <span>{shortComp}</span>
         </div>
@@ -1102,12 +1120,12 @@ function PronoFouHero({ match: m }: { match: AwardMatchContext }) {
         <div className="text-[11px] flex-1 text-left truncate">{m.awayTeamName}</div>
         <TeamLogo name={m.awayTeamName} logo={m.awayTeamLogo} small />
       </div>
-      <div className="mt-2 text-[12px] text-white/60 flex items-center justify-center gap-1.5 flex-wrap max-w-[95%]">
+      <div className={`mt-2 ${TEXT_SECONDARY} flex items-center justify-center gap-1.5 flex-wrap max-w-[95%]`}>
         <span>Prono&nbsp;: {m.betScore}</span>
         <span aria-hidden>·</span>
         {m.competitionLogo && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={m.competitionLogo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] p-[1px]" />
+          <img src={m.competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
         )}
         <span>{shortName}</span>
         <span aria-hidden>·</span>
@@ -1197,7 +1215,7 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
     <>
       <div className="text-5xl sm:text-6xl mb-2 animate-[popIn_0.5s_both]">{award.emoji}</div>
       <div className="font-extrabold text-2xl sm:text-3xl animate-[fadeInUp_0.6s_0.1s_both]">{award.title}</div>
-      <div className="mt-1 text-sm opacity-80 max-w-sm animate-[fadeInUp_0.6s_0.3s_both]">{award.description}</div>
+      <div className={`mt-1 ${TEXT_SECONDARY} max-w-sm animate-[fadeInUp_0.6s_0.3s_both]`}>{award.description}</div>
     </>
   );
 
@@ -1228,7 +1246,7 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
               </div>
             ))}
             {losers.length > 0 && (
-              <div className="mt-2 text-xs opacity-60">
+              <div className={`mt-2 ${TEXT_SECONDARY}`}>
                 Nommés : {losers.map(n => n.userName).join(' · ')}
               </div>
             )}
@@ -1335,18 +1353,18 @@ function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: numb
       <div className="mt-6 w-full max-w-sm" style={{ animation: entrance(FADE_UP, '1.6s') }}>
         {personal.awardsWon.length > 0 && (
           <>
-            <div className="text-xs opacity-70 uppercase tracking-wider mb-1">🏆 Trophées gagnés</div>
-            <div className="text-sm font-extrabold">{personal.awardsWon.join(' · ')}</div>
+            <div className="text-[13px] font-semibold text-white/75 uppercase tracking-wider mb-1">🏆 Trophées gagnés</div>
+            <div className={`${TEXT_SECONDARY} font-extrabold`}>{personal.awardsWon.join(' · ')}</div>
           </>
         )}
         {personal.awardNominations.length > 0 && (
           <>
-            <div className="text-xs opacity-70 uppercase tracking-wider mt-3 mb-1">Nominations</div>
-            <div className="text-xs opacity-80">{personal.awardNominations.join(' · ')}</div>
+            <div className="text-[13px] font-semibold text-white/75 uppercase tracking-wider mt-3 mb-1">Nominations</div>
+            <div className={TEXT_SECONDARY}>{personal.awardNominations.join(' · ')}</div>
           </>
         )}
         {personal.awardsWon.length === 0 && personal.awardNominations.length === 0 && (
-          <div className="text-xs opacity-60">Pas de trophée cette année — à {year + 1}&nbsp;!</div>
+          <div className={TEXT_SECONDARY}>Pas de trophée cette année — à {year + 1}&nbsp;!</div>
         )}
       </div>
     </div>
@@ -1392,7 +1410,7 @@ function NobodyRightSlide({ data }: { data: BilanOutput }) {
           <div className="mt-2 text-lg sm:text-xl font-extrabold leading-tight" style={{ animation: entrance(FADE_UP, '0.5s') }}>
             matchs où personne<br />n'a trouvé le bon résultat
           </div>
-          <div className="mt-2 text-sm opacity-80" style={{ animation: entrance(FADE_UP, '0.9s') }}>0 point pour tout le monde</div>
+          <div className={`mt-2 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, '0.9s') }}>0 point pour tout le monde</div>
         </div>
       </div>
     </div>
@@ -1495,7 +1513,7 @@ function DayStatSlide<R extends { userId: string; userName: string; profilePictu
     <div className="h-full flex flex-col justify-center text-center px-6 pb-6">
       <SectionTitle>{title}</SectionTitle>
       {subtitle && (
-        <div className="text-xs sm:text-sm opacity-70 mt-1" style={{ animation: entrance(FADE_UP, DELAY_SUBTITLE) }}>
+        <div className={`mt-1 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, DELAY_SUBTITLE) }}>
           {subtitle}
         </div>
       )}
@@ -1519,17 +1537,17 @@ function DayStatSlide<R extends { userId: string; userName: string; profilePictu
               ? <CountInt to={numericValue} dur={1.1} delayMs={DELAY_VALUE_MS} />
               : <CountFloat to={numericValue} dur={1.1} delayMs={DELAY_VALUE_MS} decimals={2} />}
           </span>
-          <span className="text-[20px] font-extrabold text-white/60">{unit}</span>
+          <span className="text-[20px] font-extrabold text-white/75">{unit}</span>
         </div>
         <div
-          className="mt-3 text-[13px] text-white/60 flex items-center justify-center gap-1.5 flex-wrap max-w-[90%]"
+          className={`mt-3 ${TEXT_SECONDARY} flex items-center justify-center gap-1.5 flex-wrap max-w-[90%]`}
           style={{ animation: entrance(FADE_UP, DELAY_CONTEXT) }}
         >
           <span>{formatDateFr(date, 'short')}</span>
           <span aria-hidden>·</span>
           {competitionLogo && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={competitionLogo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] p-[1px]" />
+            <img src={competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
           )}
           <span>{shortName}</span>
           <span aria-hidden>·</span>
@@ -1542,16 +1560,16 @@ function DayStatSlide<R extends { userId: string; userName: string; profilePictu
           {runners.map((r, i) => (
             <div
               key={`${r.userId}-${r.date}-${i}`}
-              className="flex items-center gap-3 h-11"
+              className="flex items-center gap-3 h-[52px]"
               style={{ animation: entrance(FADE_RIGHT, `${(RUNNERS_BASE_MS + i * RUNNERS_STEP_MS) / 1000}s`) }}
             >
-              <div className="w-5 text-[12px] text-white/50 text-right">{i + 2}</div>
+              <div className="w-5 text-[13px] text-white/60 text-right">{i + 2}</div>
               <Avatar name={r.userName} url={r.profilePictureUrl} size={28} />
-              <div className="flex-1 text-left min-w-0 text-[13px] leading-tight truncate">
-                <span className="font-extrabold">{r.userName}</span>
-                <span className="text-white/50"> · {formatDateFr(r.date, 'short')}</span>
+              <div className="flex-1 text-left min-w-0 leading-snug truncate">
+                <span className="font-extrabold text-[17px]">{r.userName}</span>
+                <span className="text-white/60 text-[15px]"> · {formatDateFr(r.date, 'short')}</span>
               </div>
-              <div className="font-extrabold text-[13px] text-[#34d399]">{runnerFormat(r)}</div>
+              <div className="font-extrabold text-[18px] text-[#34d399]">{runnerFormat(r)}</div>
             </div>
           ))}
         </div>
@@ -1569,7 +1587,7 @@ function Stat({ n, label, gold, delayMs = 0 }: { n: number; label: string; gold?
       <div className={`font-black text-4xl sm:text-5xl leading-none ${gold ? 'text-[#F5C542]' : 'text-[#34d399]'}`}>
         <CountInt to={n} dur={1.2} delayMs={delayMs + 100} />
       </div>
-      <div className="mt-2 text-xs sm:text-sm uppercase tracking-[0.2em] opacity-80">{label}</div>
+      <div className="mt-2 text-[13px] sm:text-sm uppercase tracking-[0.2em] text-white/80 font-semibold">{label}</div>
     </div>
   );
 }
@@ -1583,7 +1601,7 @@ function SmallStat({ n, label, gold, delayMs = 0 }: { n: number | string; label:
       <div className={`font-black text-2xl sm:text-3xl leading-none ${gold ? 'text-[#F5C542]' : 'text-[#34d399]'}`}>
         {typeof n === 'number' ? <CountInt to={n} dur={1.0} delayMs={delayMs + 100} /> : n}
       </div>
-      <div className="mt-1 text-[10px] uppercase tracking-wider opacity-70">{label}</div>
+      <div className="mt-1 text-[12px] uppercase tracking-wider text-white/75 font-semibold">{label}</div>
     </div>
   );
 }
