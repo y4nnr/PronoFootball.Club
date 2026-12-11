@@ -702,7 +702,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
           <div className="font-black text-5xl sm:text-6xl leading-none" style={{ animation: entrance(FADE_UP, '0.35s') }}>LE BILAN</div>
           <div className="font-black text-7xl sm:text-8xl leading-none text-[#34d399] mt-1" style={{ animation: entrance(POP_IN, '0.6s') }}>{year}</div>
           <p className="mt-6 text-base sm:text-lg opacity-85 max-w-sm" style={{ animation: entrance(FADE_UP, '1.0s') }}>
-            Une année de pronos.<br />Des exploits. Des drames. Des oublis.
+            Une année de pronos.
           </p>
           <button
             onClick={e => { e.stopPropagation(); onStart(); }}
