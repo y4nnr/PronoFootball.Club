@@ -4,6 +4,7 @@ import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { useTranslation } from '../hooks/useTranslation';
 import Footer from '../components/Footer';
+import BrandLogo from '../components/BrandLogo';
 
 // Define a type for the session user
 interface SessionUserWithPasswordChange {
@@ -186,9 +187,7 @@ export default function Home() {
               href="/"
               className="flex items-center text-white hover:text-white transition-colors select-none"
             >
-              <span className="text-white text-xl tablet:text-3xl xl:text-4xl 2xl:text-5xl font-bold tracking-tight pl-2 tablet:pl-4">
-                Toopil<span className="dark:text-accent-dark-500">.app</span>
-              </span>
+              <BrandLogo className="text-white text-xl tablet:text-3xl xl:text-4xl 2xl:text-5xl font-bold tracking-tight ml-2 tablet:ml-4" />
             </Link>
           </div>
         </div>

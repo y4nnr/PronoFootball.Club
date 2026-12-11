@@ -363,6 +363,27 @@ footer.footer-with-border {
   }
 }
 
+/* Seasonal Santa hat on the "Toopil.app" wordmark: one-time gentle wiggle
+   on page load, then still at a slight tilt. Pivot is the bottom-left so
+   it looks like the hat is settling on the letter it sits on. Respects
+   reduced motion — stays tilted, no animation. */
+.bilan-santa-hat > svg {
+  transform: rotate(18deg);
+  transform-origin: bottom left;
+}
+@keyframes santaHatWiggle {
+  0%   { transform: rotate(18deg); }
+  25%  { transform: rotate(10deg); }
+  55%  { transform: rotate(22deg); }
+  80%  { transform: rotate(16deg); }
+  100% { transform: rotate(18deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bilan-santa-hat > svg {
+    animation: santaHatWiggle 1.2s ease-out 0.2s 1 both;
+  }
+}
+
 /* Instagram-stories framing for the Bilan overlay.
    Mobile: the card fills the space between the top and bottom black strips
    (which carry the safe areas + IG-like spacing).
