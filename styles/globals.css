@@ -307,6 +307,14 @@ footer.footer-with-border {
   70%  { opacity: 1; transform: scale(1.04); }
   100% { opacity: 1; transform: scale(1); }
 }
+@keyframes bilanFadeInRight {
+  0%   { opacity: 0; transform: translateX(40px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+@keyframes bilanDrawX {
+  0%   { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+}
 
 /* Nobody-right slide: 36 match pills crossing the card. Each pill is anchored
    on one edge of the parent card and the keyframes translate it all the way
@@ -337,6 +345,22 @@ footer.footer-with-border {
   12%  { opacity: 1; }
   88%  { opacity: 1; }
   100% { transform: translateY(-500px); opacity: 0; }
+}
+
+/* prefers-reduced-motion: show every bilan entrance in its final state.
+   Scoped to .bilan-card so the rest of the app is unaffected; JS-driven
+   count-ups also respect the media query via the usePrefersReducedMotion
+   hook so numbers appear at their target value. */
+@media (prefers-reduced-motion: reduce) {
+  .bilan-card *,
+  .bilan-card *::before,
+  .bilan-card *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
 }
 
 /* Instagram-stories framing for the Bilan overlay.

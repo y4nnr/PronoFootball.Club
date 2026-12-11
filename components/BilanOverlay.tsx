@@ -183,9 +183,10 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   const [awardAnimDone, setAwardAnimDone] = useState(false);
   const [muted, setMuted] = useState(false);
   const [started, setStarted] = useState(false); // becomes true after "Commencer"
-  // The hint pill appears ~2 s after a slide's entrance animation finishes.
-  // Timer restarts on index or award-phase change.
-  const [showHint, setShowHint] = useState(false);
+  // The reveal pill appears ~2 s after an award slide's entrance animation
+  // finishes (only use of the hint timer now — the generic "continuer" hint
+  // was dropped; the progress bars alone signal that another tap is possible).
+  const [showRevealPill, setShowRevealPill] = useState(false);
   const touchStart = useRef<{ x: number; y: number; t: number } | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
 
@@ -200,15 +201,14 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
     setAwardAnimDone(false);
   }, [index]);
 
-  // Pulsing hint timer. Suppress the hint entirely during the ~2.5 s award
-  // reveal animation; only start the 2 s countdown once the ceremony lands.
+  // Reveal-pill timer — only runs on award slides before the user has tapped
+  // to reveal, so there's no work to do elsewhere.
   useEffect(() => {
-    setShowHint(false);
-    if (isStart) return; // start slide has its own Commencer button
-    if (isAward && awardRevealed && !awardAnimDone) return;
-    const t = window.setTimeout(() => setShowHint(true), 2000);
+    setShowRevealPill(false);
+    if (!isAward || awardRevealed) return;
+    const t = window.setTimeout(() => setShowRevealPill(true), 2000);
     return () => window.clearTimeout(t);
-  }, [index, awardRevealed, awardAnimDone, isStart, isAward]);
+  }, [index, isAward, awardRevealed]);
 
   const advance = useCallback(() => setIndex(i => Math.min(i + 1, total - 1)), [total]);
   const back = useCallback(() => setIndex(i => Math.max(i - 1, 0)), []);
@@ -260,8 +260,6 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   const inCeremony = slide.kind === 'ceremony-intro' || isAward;
   useMusic({ ceremony: inCeremony, muted, armed: started });
 
-  const showRevealPill = showHint && isAward && !awardRevealed;
-  const showContinuerHint = showHint && !isStart && !(isAward && !awardRevealed);
   const onAwardAnimDone = useCallback(() => setAwardAnimDone(true), []);
 
   return (
@@ -321,7 +319,16 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
             />
           </div>
 
-          <div className="absolute inset-0 z-10 pointer-events-none" style={{ paddingTop: '72px', paddingBottom: '16px' }}>
+          {/* key={index} forces a remount on every slide change so CSS
+              entrance animations (fadeInUp / popIn with delays) replay even
+              on back-to-back same-kind slides — without it React reuses the
+              DOM and the podium stagger, award pop-in, etc. play only once.
+              awardRevealed / awardAnimDone live in PlayerFrame and reset via
+              a separate [index] effect, so remounting the subtree doesn't
+              lose them; the music hook lives here too, so it's unaffected;
+              NobodyRightSlide's FlyChip trajectories are useMemo'd on a
+              deterministic seed, so they're identical across mounts. */}
+          <div key={index} className="absolute inset-0 z-10 pointer-events-none" style={{ paddingTop: '72px', paddingBottom: '16px' }}>
             <SlideRenderer
               slide={slide}
               data={data}
@@ -334,20 +341,12 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
           </div>
 
           {/* Reveal prompt on award slides until the winner is revealed —
-              kept prominent because it signals an action. */}
+              the only persistent hint now (the generic "continuer" hint was
+              dropped: the progress bars at the top signal the tap already). */}
           {showRevealPill && (
             <div className="absolute left-0 right-0 bottom-6 z-20 grid place-items-center pointer-events-none">
               <div className="px-5 py-3 rounded-full bg-white text-[#0d0f0e] font-extrabold text-sm animate-pulse shadow-lg">
                 👆 Touchez pour révéler le gagnant
-              </div>
-            </div>
-          )}
-          {/* Discreet "continue" hint on every non-start, non-awaiting-reveal
-              slide. Instagram-style: muted white on a faint tint, no pulse. */}
-          {showContinuerHint && (
-            <div className="absolute left-0 right-0 bottom-3 z-20 grid place-items-center pointer-events-none">
-              <div className="px-3 py-1.5 rounded-full bg-white/10 text-white/60 text-[12px] tracking-wide">
-                👆 Touchez pour continuer
               </div>
             </div>
           )}
@@ -458,16 +457,94 @@ function BackgroundBlobs() {
 
 // Reusable section title — bigger, bolder than the old pill, always green
 // unless `accent="gold"` is passed. Used everywhere except on award headers.
-function SectionTitle({ children, accent = 'green' }: { children: React.ReactNode; accent?: 'green' | 'gold' }) {
+function SectionTitle({ children, accent = 'green', delay = '0s' }: { children: React.ReactNode; accent?: 'green' | 'gold'; delay?: string }) {
   const color = accent === 'gold' ? 'text-[#F5C542]' : 'text-[#34d399]';
   return (
     <div
       className={`font-extrabold uppercase leading-tight ${color}`}
-      style={{ fontSize: 'clamp(22px, 7.3vw, 30px)', letterSpacing: '0.08em' }}
+      style={{
+        fontSize: 'clamp(22px, 7.3vw, 30px)',
+        letterSpacing: '0.08em',
+        animation: podiumAnim(FADE_UP, delay),
+      }}
     >
       {children}
     </div>
   );
+}
+
+// --- Entrance helpers ----------------------------------------------------
+
+// prefers-reduced-motion is also enforced globally in styles/globals.css by
+// collapsing durations/delays to ~0 inside .bilan-card; this hook exists so
+// JS-driven count-ups can skip straight to their final value too.
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const h = () => setReduced(mq.matches);
+    h();
+    mq.addEventListener?.('change', h);
+    return () => mq.removeEventListener?.('change', h);
+  }, []);
+  return reduced;
+}
+
+// Count a numeric value from 0 → target over `dur` seconds (ease-out cubic),
+// optionally delayed by `delayMs`. Returns the current frame value; the caller
+// formats it. Skips the animation entirely under prefers-reduced-motion.
+function useCountUp(target: number, dur = 1.0, delayMs = 0): number {
+  const reduced = usePrefersReducedMotion();
+  const [v, setV] = useState(reduced ? target : 0);
+  useEffect(() => {
+    if (reduced) { setV(target); return; }
+    let raf = 0;
+    let startTs: number | null = null;
+    const tick = () => {
+      const now = performance.now();
+      if (startTs === null) startTs = now;
+      const elapsed = (now - startTs) / 1000;
+      if (elapsed >= dur) { setV(target); return; }
+      const t = elapsed / dur;
+      const eased = 1 - Math.pow(1 - t, 3);
+      setV(eased * target);
+      raf = requestAnimationFrame(tick);
+    };
+    const to = window.setTimeout(() => { raf = requestAnimationFrame(tick); }, delayMs);
+    return () => { window.clearTimeout(to); if (raf) cancelAnimationFrame(raf); };
+  }, [target, dur, delayMs, reduced]);
+  return v;
+}
+
+// Integer count-up with fr-FR grouping.
+function CountInt({ to, dur = 1.0, delayMs = 0 }: { to: number; dur?: number; delayMs?: number }) {
+  const v = useCountUp(to, dur, delayMs);
+  return <>{Math.round(v).toLocaleString('fr-FR')}</>;
+}
+
+// Float count-up with a given decimal count, fr-FR comma.
+function CountFloat({ to, dur = 1.0, delayMs = 0, decimals = 2 }: { to: number; dur?: number; delayMs?: number; decimals?: number }) {
+  const v = useCountUp(to, dur, delayMs);
+  return <>{v.toFixed(decimals).replace('.', ',')}</>;
+}
+
+// "Six Nations 2026" → "Six Nations 2026" (already short).
+// "UEFA Champions League 26/27" → "LdC 26/27".
+// "FIFA World Cup 2026" → "Mondial 2026".
+// Falls back to the raw name for competitions we don't have a canonical
+// French shorthand for.
+function shortCompetitionName(full: string): string {
+  const s = full.trim();
+  const uclMatch = s.match(/UEFA\s+Champions\s+League\s*(.*)$/i);
+  if (uclMatch) return `LdC ${uclMatch[1]}`.trim();
+  const uelMatch = s.match(/UEFA\s+Europa\s+League\s*(.*)$/i);
+  if (uelMatch) return `LE ${uelMatch[1]}`.trim();
+  const wcMatch = s.match(/(?:FIFA\s+)?World\s+Cup\s*(.*)$/i);
+  if (wcMatch) return `Mondial ${wcMatch[1]}`.trim();
+  const l1Match = s.match(/Ligue\s*1\s*(.*)$/i);
+  if (l1Match) return `L1 ${l1Match[1]}`.trim();
+  return s;
 }
 
 // --- Music ---------------------------------------------------------------
@@ -534,15 +611,16 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
     case 'intro-start':
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6 pointer-events-auto">
-          <div className="text-xs font-semibold tracking-[0.4em] uppercase opacity-70 mb-3">Toopil présente</div>
-          <div className="font-black text-5xl sm:text-6xl leading-none">LE BILAN</div>
-          <div className="font-black text-7xl sm:text-8xl leading-none text-[#34d399] mt-1">{year}</div>
-          <p className="mt-6 text-base sm:text-lg opacity-85 max-w-sm">
+          <div className="text-xs font-semibold tracking-[0.4em] uppercase opacity-70 mb-3" style={{ animation: entrance(FADE_UP, '0.1s') }}>Toopil présente</div>
+          <div className="font-black text-5xl sm:text-6xl leading-none" style={{ animation: entrance(FADE_UP, '0.35s') }}>LE BILAN</div>
+          <div className="font-black text-7xl sm:text-8xl leading-none text-[#34d399] mt-1" style={{ animation: entrance(POP_IN, '0.6s') }}>{year}</div>
+          <p className="mt-6 text-base sm:text-lg opacity-85 max-w-sm" style={{ animation: entrance(FADE_UP, '1.0s') }}>
             Une année de pronos.<br />Des exploits. Des drames. Des oublis.
           </p>
           <button
             onClick={e => { e.stopPropagation(); onStart(); }}
             className="mt-10 px-8 py-4 rounded-full bg-[#00A36C] hover:bg-[#1dc686] transition font-extrabold uppercase tracking-widest text-sm shadow-[0_8px_30px_rgba(0,163,108,0.5)]"
+            style={{ animation: entrance(POP_IN, '1.4s') }}
           >
             ▶ Commencer
           </button>
@@ -553,9 +631,14 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <SectionTitle>{data.competitions.length} compétitions en {year}</SectionTitle>
           <div className="grid grid-cols-2 gap-3 w-full max-w-sm mt-5">
-            {data.competitions.map(c => (
-              <div key={c.id} className="rounded-2xl bg-white/5 border border-white/10 p-4 flex flex-col items-center gap-2 animate-[fadeInUp_0.6s_both]">
+            {data.competitions.map((c, i) => (
+              <div
+                key={c.id}
+                className="rounded-2xl bg-white/5 border border-white/10 p-4 flex flex-col items-center gap-2"
+                style={{ animation: entrance(POP_IN, `${0.35 + i * 0.15}s`) }}
+              >
                 {c.logo ? (
+                  // eslint-disable-next-line @next/next/no-img-element
                   <img src={c.logo} alt="" className="w-16 h-16 object-contain bg-white rounded-xl p-2" />
                 ) : (
                   <div className="w-16 h-16 bg-white/10 rounded-xl grid place-items-center text-2xl">🏆</div>
@@ -571,12 +654,12 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <SectionTitle>L'année en chiffres</SectionTitle>
           <div className="grid grid-cols-2 gap-3 w-full max-w-sm mt-5">
-            <Stat n={data.numbers.matches} label="matchs" />
-            <Stat n={data.numbers.bets} label="pronos" />
-            <Stat n={data.numbers.points} label="points" />
-            <Stat n={data.numbers.toopils} label="toopils" gold />
+            <Stat n={data.numbers.matches}  label="matchs"  delayMs={400} />
+            <Stat n={data.numbers.bets}     label="pronos"  delayMs={550} />
+            <Stat n={data.numbers.points}   label="points"  delayMs={700} />
+            <Stat n={data.numbers.toopils}  label="toopils" delayMs={850} gold />
           </div>
-          <div className="mt-6 text-sm opacity-70">(un toopil = un score exact)</div>
+          <div className="mt-6 text-sm opacity-70" style={{ animation: entrance(FADE_UP, '1.1s') }}>(un toopil = un score exact)</div>
         </div>
       );
     case 'podium-completed':
@@ -584,111 +667,115 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
       return <PodiumSlide podium={slide.podium} inProgress={slide.kind === 'podium-inprogress'} />;
     case 'king': {
       const [first, second, third] = data.kingOfYear;
+      // Inverted-order podium entrance: 3rd fades in, then 2nd, then the king
+      // pops last — reuses POP_IN / FADE_UP + podiumAnim() so the keyframes
+      // and durations stay locked to PodiumSlide.
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <SectionTitle>Le roi de l'année {year}</SectionTitle>
-          <div className="mt-4">
-            <Avatar name={first.userName} url={first.profilePictureUrl} size={160} glow />
-          </div>
-          <div className="font-black text-4xl sm:text-5xl mt-4">👑 {first.userName}</div>
-          <div className="mt-3 text-base sm:text-lg opacity-85">
-            <b className="text-[#34d399]">{first.points}</b> points · <b className="text-[#F5C542]">{first.toopils}</b> toopils
-          </div>
+          {/* Runners-up first, aligned under the (yet-to-appear) king. Rendered
+              above the king in source order so the DOM reads left-to-right
+              2 / 3, but the delays make 3 land first. */}
           {(second || third) && (
-            <div className="mt-6 flex items-end gap-6">
+            <div className="mt-6 flex items-end gap-6 order-2">
               {second && (
-                <div className="flex flex-col items-center">
+                <div className="flex flex-col items-center" style={{ animation: podiumAnim(FADE_UP, '0.9s') }}>
                   <Avatar name={second.userName} url={second.profilePictureUrl} size={60} />
                   <div className="mt-1 text-sm opacity-80"><b>2.</b> {second.userName} · {second.points}</div>
                 </div>
               )}
               {third && (
-                <div className="flex flex-col items-center">
+                <div className="flex flex-col items-center" style={{ animation: podiumAnim(FADE_UP, '0.2s') }}>
                   <Avatar name={third.userName} url={third.profilePictureUrl} size={56} />
                   <div className="mt-1 text-sm opacity-80"><b>3.</b> {third.userName} · {third.points}</div>
                 </div>
               )}
             </div>
           )}
+          {/* The king lands last, popIn at 1.6 s so the whole winner cluster
+              (avatar + name + points line) arrives together. */}
+          <div className="order-1 flex flex-col items-center" style={{ animation: podiumAnim(POP_IN, '1.6s') }}>
+            <div className="mt-4">
+              <Avatar name={first.userName} url={first.profilePictureUrl} size={160} glow />
+            </div>
+            <div className="font-black text-4xl sm:text-5xl mt-4">👑 {first.userName}</div>
+            <div className="mt-3 text-base sm:text-lg opacity-85">
+              <b className="text-[#34d399]">{first.points}</b> points · <b className="text-[#F5C542]">{first.toopils}</b> toopils
+            </div>
+          </div>
         </div>
       );
     }
     case 'most-points-day': {
       const d = data.mostPointsInADay[0];
       return (
-        <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <SectionTitle>Le plus de points en un jour</SectionTitle>
-          <div className="mt-4">
-            <Avatar name={d.userName} url={d.profilePictureUrl} size={110} glow />
-          </div>
-          <div className="mt-3 font-black text-2xl sm:text-3xl">{d.userName}</div>
-          <ValueWithUnit value={d.points.toLocaleString('fr-FR')} unit="points" />
-          <ContextChips
-            chips={[
-              { label: formatDateFr(d.date) },
-              { label: d.competitionName, logo: d.competitionLogo },
-              { label: `en ${d.gamesCount} matchs` },
-            ]}
-          />
-        </div>
+        <DayStatSlide
+          title="Le plus de points en un jour"
+          avatarUrl={d.profilePictureUrl}
+          name={d.userName}
+          numericValue={d.points}
+          valueFormat="int"
+          unit="points"
+          date={d.date}
+          competitionName={d.competitionName}
+          competitionLogo={d.competitionLogo}
+          tail={`${d.gamesCount} matchs`}
+          runners={[]}
+          runnerFormat={() => ''}
+        />
       );
     }
     case 'best-day-average': {
       const [one, ...rest] = data.bestDayAverage;
       return (
-        <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <SectionTitle>La meilleure journée</SectionTitle>
-          <div className="text-xs sm:text-sm opacity-70 mt-1">le plus de points par match (min. 5 matchs)</div>
-          <div className="mt-3">
-            <Avatar name={one.userName} url={one.profilePictureUrl} size={100} glow />
-          </div>
-          <div className="mt-3 font-black text-2xl sm:text-3xl">{one.userName}</div>
-          <ValueWithUnit value={formatFloatFr(one.average)} unit="pt / match" />
-          <ContextChips
-            chips={[
-              { label: formatDateFr(one.date) },
-              { label: one.competitionName, logo: one.competitionLogo },
-              { label: `${one.points} pts en ${one.gamesCount} matchs` },
-            ]}
-          />
-          {rest.length > 0 && (
-            <div className="mt-4 w-full max-w-sm flex flex-col gap-2">
-              {rest.slice(0, 3).map((r, i) => (
-                <RunnerUpRow
-                  key={`${r.userId}-${r.date}-${i}`}
-                  rank={i + 2}
-                  name={r.userName}
-                  avatarUrl={r.profilePictureUrl}
-                  date={r.date}
-                  value={formatFloatFr(r.average)}
-                />
-              ))}
-            </div>
-          )}
-        </div>
+        <DayStatSlide
+          title="La meilleure journée"
+          subtitle="le plus de points par match (min. 5 matchs)"
+          avatarUrl={one.profilePictureUrl}
+          name={one.userName}
+          numericValue={one.average}
+          valueFormat="float2"
+          unit="pt / match"
+          date={one.date}
+          competitionName={one.competitionName}
+          competitionLogo={one.competitionLogo}
+          tail={`${one.points} pts en ${one.gamesCount} matchs`}
+          runners={rest.slice(0, 3)}
+          runnerFormat={r => formatFloatFr(r.average)}
+        />
       );
     }
-    case 'festival':
+    case 'festival': {
+      const totalGoals = data.festival[0].homeScore + data.festival[0].awayScore;
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <SectionTitle>Le festival de buts</SectionTitle>
-          <div className="text-xl sm:text-2xl font-extrabold mt-2 mb-4">Les matchs les plus fous de {year}</div>
+          <div className="text-xl sm:text-2xl font-extrabold mt-2 mb-4" style={{ animation: entrance(FADE_UP, '0.2s') }}>
+            Les matchs les plus fous de {year}
+          </div>
           <div className="flex flex-col gap-3 w-full max-w-sm">
             {data.festival.map((m, i) => (
-              <div key={i} className="rounded-2xl bg-white/5 border border-white/10 p-3 flex items-center justify-center gap-3 animate-[fadeInUp_0.6s_both]">
+              <div
+                key={i}
+                className="rounded-2xl bg-white/5 border border-white/10 p-3 flex items-center justify-center gap-3"
+                style={{ animation: entrance(FADE_RIGHT, `${0.45 + i * 0.25}s`) }}
+              >
                 <TeamLogo name={m.homeTeamName} logo={m.homeTeamLogo} />
                 <div className="text-xs sm:text-sm flex-1 text-right truncate">{m.homeTeamName}</div>
-                <div className="font-black text-2xl sm:text-3xl text-[#F5C542]">{m.homeScore}-{m.awayScore}</div>
+                <div className="font-black text-2xl sm:text-3xl text-[#F5C542]">
+                  <CountInt to={m.homeScore} dur={0.9} delayMs={450 + i * 250 + 300} />-<CountInt to={m.awayScore} dur={0.9} delayMs={450 + i * 250 + 300} />
+                </div>
                 <div className="text-xs sm:text-sm flex-1 text-left truncate">{m.awayTeamName}</div>
                 <TeamLogo name={m.awayTeamName} logo={m.awayTeamLogo} />
               </div>
             ))}
           </div>
-          <div className="mt-4 text-sm opacity-70">
-            {data.festival[0].homeScore + data.festival[0].awayScore} buts !
+          <div className="mt-4 text-sm opacity-70" style={{ animation: entrance(FADE_UP, `${0.45 + data.festival.length * 0.25 + 0.4}s`) }}>
+            <CountInt to={totalGoals} dur={1.0} delayMs={(0.45 + data.festival.length * 0.25 + 0.4) * 1000 + 200} /> buts&nbsp;!
           </div>
         </div>
       );
+    }
     case 'nobody-right':
       return <NobodyRightSlide data={data} />;
     case 'scores':
@@ -696,17 +783,21 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
           <div className="w-full max-w-sm">
             <SectionTitle>Le prono le plus joué</SectionTitle>
-            <div className="font-black text-7xl sm:text-8xl mt-3">{data.topBetScore.label}</div>
-            <div className="mt-2 text-sm opacity-80">
-              pronostiqué <b className="text-[#34d399]">{data.topBetScore.count}</b> fois en {year}
+            <div className="font-black text-7xl sm:text-8xl mt-3" style={{ animation: entrance(POP_IN, '0.3s') }}>{data.topBetScore.label}</div>
+            <div className="mt-2 text-sm opacity-80" style={{ animation: entrance(FADE_UP, '0.6s') }}>
+              pronostiqué <b className="text-[#34d399]"><CountInt to={data.topBetScore.count} dur={1.0} delayMs={700} /></b> fois en {year}
             </div>
           </div>
-          <div className="w-3/4 h-px bg-white/15 my-6" />
+          <div
+            className="w-3/4 h-px bg-white/15 my-6 origin-left"
+            style={{ animation: entrance(DRAW_X, '1.4s') }}
+            aria-hidden
+          />
           <div className="w-full max-w-sm">
-            <SectionTitle accent="gold">Le score final le plus fréquent</SectionTitle>
-            <div className="font-black text-7xl sm:text-8xl mt-3 text-[#F5C542]">{data.topActualScore.label}</div>
-            <div className="mt-2 text-sm opacity-80">
-              <b>{data.topActualScore.count}</b> matchs sur {data.numbers.matches} ont fini sur ce score
+            <SectionTitle accent="gold" delay="1.7s">Le score final le plus fréquent</SectionTitle>
+            <div className="font-black text-7xl sm:text-8xl mt-3 text-[#F5C542]" style={{ animation: entrance(POP_IN, '2.0s') }}>{data.topActualScore.label}</div>
+            <div className="mt-2 text-sm opacity-80" style={{ animation: entrance(FADE_UP, '2.3s') }}>
+              <b><CountInt to={data.topActualScore.count} dur={1.0} delayMs={2400} /></b> matchs sur <CountInt to={data.numbers.matches} dur={1.0} delayMs={2400} /> ont fini sur ce score
             </div>
           </div>
         </div>
@@ -714,8 +805,8 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
     case 'ceremony-intro':
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <div className="text-7xl sm:text-8xl mb-6 animate-[popIn_0.6s_both]">🏆</div>
-          <div className="font-black text-4xl sm:text-5xl leading-tight">La cérémonie<br />des trophées</div>
+          <div className="text-7xl sm:text-8xl mb-6" style={{ animation: entrance(POP_IN, '0.2s') }}>🏆</div>
+          <div className="font-black text-4xl sm:text-5xl leading-tight" style={{ animation: entrance(FADE_UP, '0.7s') }}>La cérémonie<br />des trophées</div>
         </div>
       );
     case 'award':
@@ -732,15 +823,15 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
     case 'outro':
       return (
         <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <div className="text-lg sm:text-xl font-extrabold leading-tight opacity-90">
+          <div className="text-lg sm:text-xl font-extrabold leading-tight opacity-90" style={{ animation: entrance(FADE_UP, '0.1s') }}>
             {Object.keys(data.personals).length} joueurs<br />
             {data.numbers.bets.toLocaleString('fr-FR')} pronos<br />
             {data.numbers.toopils} toopils
           </div>
-          <div className="font-black text-4xl sm:text-5xl leading-tight mt-8">
+          <div className="font-black text-4xl sm:text-5xl leading-tight mt-8" style={{ animation: entrance(FADE_UP, '0.5s') }}>
             On remet ça<br />en <span className="text-[#34d399]">{year + 1}</span> ?
           </div>
-          <div className="mt-8 px-6 py-3 rounded-full bg-[#00A36C] text-[#04140d] font-extrabold tracking-wider text-sm">
+          <div className="mt-8 px-6 py-3 rounded-full bg-[#00A36C] text-[#04140d] font-extrabold tracking-wider text-sm" style={{ animation: entrance(POP_IN, '1.0s') }}>
             toopil.app
           </div>
         </div>
@@ -749,6 +840,21 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
 }
 
 // --- Sub-slides ----------------------------------------------------------
+
+// Shared podium entrance animations — one source of truth so PodiumSlide and
+// the king slide can't drift apart. Keyframes and durations are identical;
+// only the delays differ, because PodiumSlide builds winner-first (classic
+// trophy reveal) while the king slide inverts the order so the crescendo
+// lands on the king.
+const POP_IN = { anim: 'popIn', dur: '0.7s' };
+const FADE_UP = { anim: 'fadeInUp', dur: '0.6s' };
+const FADE_RIGHT = { anim: 'bilanFadeInRight', dur: '0.5s' };
+const DRAW_X = { anim: 'bilanDrawX', dur: '0.6s' };
+const podiumAnim = (spec: { anim: string; dur: string }, delay: string) =>
+  `${spec.anim} ${spec.dur} ${delay} both`;
+// Alias — same helper, just a non-podium-sounding name for the general
+// entrance staggers below.
+const entrance = podiumAnim;
 
 function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProgress: boolean }) {
   const first = podium.entries.filter(e => e.position === 1);
@@ -766,7 +872,7 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
         {podium.competition.name}{inProgress ? ' · en cours' : ''}
       </SectionTitle>
       <div className="mt-6 flex items-end justify-center gap-4 w-full max-w-sm">
-        <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: 'fadeInUp 0.6s 0.8s both' }}>
+        <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: podiumAnim(FADE_UP, '0.8s') }}>
           {second.map(p => (
             <div key={p.userId} className="flex flex-col items-center">
               <div className="text-xl font-extrabold text-[#F5C542]">2</div>
@@ -777,7 +883,7 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
           ))}
           <div className="w-full h-16 mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/60 to-transparent" />
         </div>
-        <div className="flex-1 flex flex-col items-center" style={{ animation: 'popIn 0.7s 0.2s both' }}>
+        <div className="flex-1 flex flex-col items-center" style={{ animation: podiumAnim(POP_IN, '0.2s') }}>
           {first.map(p => (
             <div key={p.userId} className="flex flex-col items-center">
               <div className="text-xl font-extrabold text-[#F5C542]">1 🏆</div>
@@ -788,7 +894,7 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
           ))}
           <div className="w-full h-24 mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/70 to-transparent" />
         </div>
-        <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: 'fadeInUp 0.6s 1.2s both' }}>
+        <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: podiumAnim(FADE_UP, '1.2s') }}>
           {third.map(p => (
             <div key={p.userId} className="flex flex-col items-center">
               <div className="text-xl font-extrabold text-[#F5C542]">3</div>
@@ -1014,21 +1120,21 @@ function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: numb
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
       <SectionTitle>Ton année {year}</SectionTitle>
-      <div className="mt-4">
+      <div className="mt-4" style={{ animation: entrance(POP_IN, '0.3s') }}>
         <Avatar name={personal.userName} url={personal.profilePictureUrl} size={110} glow />
       </div>
-      <div className="mt-3 font-extrabold text-2xl">{personal.userName}</div>
+      <div className="mt-3 font-extrabold text-2xl" style={{ animation: entrance(FADE_UP, '0.6s') }}>{personal.userName}</div>
       <div className="mt-4 grid grid-cols-2 gap-3 w-full max-w-sm">
-        <SmallStat n={personal.points} label="points" />
-        <SmallStat n={personal.toopils} label="toopils" gold />
-        <SmallStat n={`#${personal.rank}`} label={`sur ${personal.totalPlayers}`} />
+        <SmallStat n={personal.points}  label="points"                            delayMs={800}  />
+        <SmallStat n={personal.toopils} label="toopils"                 gold      delayMs={950}  />
+        <SmallStat n={`#${personal.rank}`} label={`sur ${personal.totalPlayers}`} delayMs={1100} />
         {personal.bestDay ? (
-          <SmallStat n={personal.bestDay.points} label={`pts · ${formatDateFr(personal.bestDay.date, 'short')}`} />
+          <SmallStat n={personal.bestDay.points} label={`pts · ${formatDateFr(personal.bestDay.date, 'short')}`} delayMs={1250} />
         ) : (
-          <SmallStat n="—" label="meilleure journée" />
+          <SmallStat n="—" label="meilleure journée" delayMs={1250} />
         )}
       </div>
-      <div className="mt-6 w-full max-w-sm animate-[fadeInUp_0.6s_1.5s_both]">
+      <div className="mt-6 w-full max-w-sm" style={{ animation: entrance(FADE_UP, '1.6s') }}>
         {personal.awardsWon.length > 0 && (
           <>
             <div className="text-xs opacity-70 uppercase tracking-wider mb-1">🏆 Trophées gagnés</div>
@@ -1081,12 +1187,14 @@ function NobodyRightSlide({ data }: { data: BilanOutput }) {
         <FlyChip key={i} match={m} trajectory={trajectories[i]} />
       ))}
       <div className="absolute inset-0 grid place-items-center pointer-events-none">
-        <div className="bg-[#0d0f0e] rounded-3xl px-6 py-6 text-center shadow-[0_0_80px_40px_rgba(13,15,14,0.85)] animate-[popIn_0.5s_both] max-w-[85%]">
-          <div className="font-black text-7xl sm:text-8xl text-[#F5C542] leading-none">{data.nobodyRightCount}</div>
-          <div className="mt-2 text-lg sm:text-xl font-extrabold leading-tight">
+        <div className="bg-[#0d0f0e] rounded-3xl px-6 py-6 text-center shadow-[0_0_80px_40px_rgba(13,15,14,0.85)] max-w-[85%]" style={{ animation: entrance(POP_IN, '0.1s') }}>
+          <div className="font-black text-7xl sm:text-8xl text-[#F5C542] leading-none">
+            <CountInt to={data.nobodyRightCount} dur={1.6} delayMs={300} />
+          </div>
+          <div className="mt-2 text-lg sm:text-xl font-extrabold leading-tight" style={{ animation: entrance(FADE_UP, '0.5s') }}>
             matchs où personne<br />n'a trouvé le bon résultat
           </div>
-          <div className="mt-2 text-sm opacity-80">0 point pour tout le monde</div>
+          <div className="mt-2 text-sm opacity-80" style={{ animation: entrance(FADE_UP, '0.9s') }}>0 point pour tout le monde</div>
         </div>
       </div>
     </div>
@@ -1137,96 +1245,145 @@ const FlyChip = memo(function FlyChip({
 
 // --- Small building blocks ----------------------------------------------
 
-// A dominant number + a small unit next to it. The number always wins the
-// composition: unit is ~35 % of its size, white at 70 %. Used by the day-stat
-// slides in place of the old "{n} unit" plain-text line.
-function ValueWithUnit({ value, unit }: { value: string; unit: string }) {
-  return (
-    <div className="mt-2 flex items-baseline justify-center gap-2">
-      <span className="font-black leading-none text-[#34d399]" style={{ fontSize: 'clamp(56px, 18vw, 80px)' }}>
-        {value}
-      </span>
-      <span className="font-extrabold text-white/70" style={{ fontSize: 'clamp(16px, 5vw, 22px)' }}>
-        {unit}
-      </span>
-    </div>
-  );
-}
-
-// Compact context chips row: date · [logo + name] · "X pts en Y matchs" etc.
-// Same visual language as the other dark-tinted cards (bg-white/5 / border-white/10).
-function ContextChips({ chips }: { chips: Array<{ label: string; logo?: string | null }> }) {
-  return (
-    <div className="mt-4 flex flex-wrap justify-center gap-1.5 max-w-xs">
-      {chips.map((c, i) => (
-        <div
-          key={i}
-          className="flex items-center gap-1.5 rounded-full bg-white/5 border border-white/10 px-2.5 py-1 text-[11px] font-semibold"
-        >
-          {c.logo ? (
-            // Dark-on-dark crests (UCL, Europa League…) vanish on the near-black
-            // chip, so sit the logo on the same tiny white rounded tile the
-            // competitions slide uses — small p-[2px] so the crest still reads.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={c.logo}
-              alt=""
-              className="w-[18px] h-[18px] object-contain bg-white rounded p-[2px]"
-            />
-          ) : null}
-          <span className="whitespace-nowrap">{c.label}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// One compact runner-up row — same shell as the podium cards. Rank circle,
-// small avatar, name (bold) + muted date, green value aligned right.
-function RunnerUpRow({
-  rank,
-  name,
+/**
+ * Simplified day-stat slide (16g add-on #3): title → subtitle → gold-ringed
+ * avatar → bold name → big green value + small unit (count-up) → single muted
+ * context line → up to 3 runner-up rows separated by hairlines. No bordered
+ * chips, no bordered cards. Vertically centred in the card with ≥ 24 px of
+ * bottom clearance. Entrance sequence staged per add-on #2 (avatar popIn,
+ * everything else fadeInUp, runners slide in from the right one by one).
+ */
+function DayStatSlide<R extends { userId: string; userName: string; profilePictureUrl: string | null; date: string }>({
+  title,
+  subtitle,
   avatarUrl,
+  name,
+  numericValue,
+  valueFormat,
+  unit,
   date,
-  value,
+  competitionName,
+  competitionLogo,
+  tail,
+  runners,
+  runnerFormat,
 }: {
-  rank: number;
-  name: string;
+  title: string;
+  subtitle?: string;
   avatarUrl: string | null;
+  name: string;
+  numericValue: number;
+  valueFormat: 'int' | 'float2';
+  unit: string;
   date: string;
-  value: string;
+  competitionName: string;
+  competitionLogo: string | null;
+  tail: string;
+  runners: ReadonlyArray<R>;
+  runnerFormat: (r: R) => string;
 }) {
+  const shortName = shortCompetitionName(competitionName);
+  // Timing — kept low so the whole sequence resolves in < 2 s.
+  const DELAY_SUBTITLE  = '0.15s';
+  const DELAY_AVATAR    = '0.35s';
+  const DELAY_NAME      = '0.6s';
+  const DELAY_VALUE_CSS = '0.8s';
+  const DELAY_VALUE_MS  = 850;      // count-up kicks in just after the popIn lands
+  const DELAY_CONTEXT   = '1.25s';
+  const RUNNERS_BASE_MS = 1500;
+  const RUNNERS_STEP_MS = 180;
+
   return (
-    <div className="flex items-center gap-3 rounded-xl bg-white/5 border border-white/10 px-3 py-2">
-      <div className="w-6 h-6 rounded-full bg-white/10 grid place-items-center text-[11px] font-black">
-        {rank}
+    <div className="h-full flex flex-col justify-center text-center px-6 pb-6">
+      <SectionTitle>{title}</SectionTitle>
+      {subtitle && (
+        <div className="text-xs sm:text-sm opacity-70 mt-1" style={{ animation: entrance(FADE_UP, DELAY_SUBTITLE) }}>
+          {subtitle}
+        </div>
+      )}
+
+      <div className="mt-4 flex flex-col items-center">
+        <div style={{ animation: entrance(POP_IN, DELAY_AVATAR) }}>
+          <Avatar name={name} url={avatarUrl} size={96} glow />
+        </div>
+        <div
+          className="mt-3 font-extrabold text-[26px] leading-tight"
+          style={{ animation: entrance(FADE_UP, DELAY_NAME) }}
+        >
+          {name}
+        </div>
+        <div
+          className="mt-1 flex items-baseline justify-center gap-2"
+          style={{ animation: entrance(FADE_UP, DELAY_VALUE_CSS) }}
+        >
+          <span className="font-black leading-none text-[#34d399] text-[64px]">
+            {valueFormat === 'int'
+              ? <CountInt to={numericValue} dur={1.1} delayMs={DELAY_VALUE_MS} />
+              : <CountFloat to={numericValue} dur={1.1} delayMs={DELAY_VALUE_MS} decimals={2} />}
+          </span>
+          <span className="text-[20px] font-extrabold text-white/60">{unit}</span>
+        </div>
+        <div
+          className="mt-3 text-[13px] text-white/60 flex items-center justify-center gap-1.5 flex-wrap max-w-[90%]"
+          style={{ animation: entrance(FADE_UP, DELAY_CONTEXT) }}
+        >
+          <span>{formatDateFr(date, 'short')}</span>
+          <span aria-hidden>·</span>
+          {competitionLogo && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={competitionLogo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] p-[1px]" />
+          )}
+          <span>{shortName}</span>
+          <span aria-hidden>·</span>
+          <span>{tail}</span>
+        </div>
       </div>
-      <Avatar name={name} url={avatarUrl} size={32} />
-      <div className="flex-1 text-left min-w-0">
-        <div className="font-extrabold text-sm leading-tight truncate">{name}</div>
-        <div className="text-[11px] opacity-60 leading-tight">{formatDateFr(date, 'short')}</div>
-      </div>
-      <div className="font-extrabold text-sm text-[#34d399]">{value}</div>
+
+      {runners.length > 0 && (
+        <div className="mt-6 self-center w-[85%] max-w-sm divide-y divide-white/10">
+          {runners.map((r, i) => (
+            <div
+              key={`${r.userId}-${r.date}-${i}`}
+              className="flex items-center gap-3 h-11"
+              style={{ animation: entrance(FADE_RIGHT, `${(RUNNERS_BASE_MS + i * RUNNERS_STEP_MS) / 1000}s`) }}
+            >
+              <div className="w-5 text-[12px] text-white/50 text-right">{i + 2}</div>
+              <Avatar name={r.userName} url={r.profilePictureUrl} size={28} />
+              <div className="flex-1 text-left min-w-0 text-[13px] leading-tight truncate">
+                <span className="font-extrabold">{r.userName}</span>
+                <span className="text-white/50"> · {formatDateFr(r.date, 'short')}</span>
+              </div>
+              <div className="font-extrabold text-[13px] text-[#34d399]">{runnerFormat(r)}</div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function Stat({ n, label, gold }: { n: number; label: string; gold?: boolean }) {
+function Stat({ n, label, gold, delayMs = 0 }: { n: number; label: string; gold?: boolean; delayMs?: number }) {
   return (
-    <div className="rounded-2xl bg-white/5 border border-white/10 p-5 animate-[fadeInUp_0.5s_both]">
+    <div
+      className="rounded-2xl bg-white/5 border border-white/10 p-5"
+      style={{ animation: entrance(POP_IN, `${delayMs / 1000}s`) }}
+    >
       <div className={`font-black text-4xl sm:text-5xl leading-none ${gold ? 'text-[#F5C542]' : 'text-[#34d399]'}`}>
-        {n.toLocaleString('fr-FR')}
+        <CountInt to={n} dur={1.2} delayMs={delayMs + 100} />
       </div>
       <div className="mt-2 text-xs sm:text-sm uppercase tracking-[0.2em] opacity-80">{label}</div>
     </div>
   );
 }
 
-function SmallStat({ n, label, gold }: { n: number | string; label: string; gold?: boolean }) {
+function SmallStat({ n, label, gold, delayMs = 0 }: { n: number | string; label: string; gold?: boolean; delayMs?: number }) {
   return (
-    <div className="rounded-xl bg-white/5 border border-white/10 py-3">
+    <div
+      className="rounded-xl bg-white/5 border border-white/10 py-3"
+      style={{ animation: entrance(POP_IN, `${delayMs / 1000}s`) }}
+    >
       <div className={`font-black text-2xl sm:text-3xl leading-none ${gold ? 'text-[#F5C542]' : 'text-[#34d399]'}`}>
-        {typeof n === 'number' ? n.toLocaleString('fr-FR') : n}
+        {typeof n === 'number' ? <CountInt to={n} dur={1.0} delayMs={delayMs + 100} /> : n}
       </div>
       <div className="mt-1 text-[10px] uppercase tracking-wider opacity-70">{label}</div>
     </div>
