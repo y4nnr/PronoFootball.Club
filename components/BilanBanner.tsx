@@ -44,7 +44,7 @@ export default function BilanBanner() {
                 <div className="flex-1 min-w-0">
                   <div className="text-xs font-semibold tracking-[0.3em] uppercase text-white/80">Nouveau</div>
                   <div className="text-lg sm:text-xl font-extrabold mt-1">🎉 Le Bilan {BILAN_YEAR} est là&nbsp;!</div>
-                  <div className="text-sm mt-1 text-white/90">Revivez votre année — matchs, toopils, trophées.</div>
+                  <div className="text-sm mt-1 text-white/90">Revivez votre année sur Toopil.</div>
                 </div>
                 <div className="flex-shrink-0">
                   <span className="hidden sm:inline-block px-4 py-2 rounded-full bg-white text-[#047857] group-hover:bg-white/90 transition font-extrabold text-sm dark:bg-white/15 dark:text-white dark:group-hover:bg-white/25">
