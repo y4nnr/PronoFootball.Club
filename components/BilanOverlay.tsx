@@ -22,9 +22,26 @@
  */
 
 import { useSession } from 'next-auth/react';
-import { useEffect, useMemo, useRef, useState, useCallback, memo } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, memo } from 'react';
 import { createPortal } from 'react-dom';
-import type { BilanOutput, PersonalBilan, CompetitionPodium, Award, AwardMatchContext, NextGame, CompetitionRef } from '../lib/bilan';
+import type { BilanOutput, PersonalBilan, CompetitionPodium, Award, AwardMatchContext, NextGame, CompetitionRef, BigDay, BestDayAverage } from '../lib/bilan';
+
+/**
+ * Card-size context. We measure the real `.bilan-card` height (not the
+ * viewport) so slides can scale themselves to what's actually visible.
+ * Android Chrome with the URL bar showing eats 60-100 px off dvh; pretending
+ * the slide has viewport height was pushing the 3rd runner row below the
+ * card's bottom edge. `slideHeight` already discounts the 72 px top + 16 px
+ * bottom padding of the slide wrapper — callers consume it directly.
+ */
+interface BilanCardSize {
+  cardHeight: number;
+  slideHeight: number;
+  dense: boolean;       // slideHeight <= 640 — scale hero down a notch
+  veryDense: boolean;   // slideHeight <= 560 — also drop the last runner
+}
+const BilanCardSizeContext = createContext<BilanCardSize>({ cardHeight: 844, slideHeight: 756, dense: false, veryDense: false });
+function useBilanCardSize() { return useContext(BilanCardSizeContext); }
 
 // ---- Slide model --------------------------------------------------------
 
@@ -213,6 +230,31 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   const [showRevealPill, setShowRevealPill] = useState(false);
   const touchStart = useRef<{ x: number; y: number; t: number } | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  // Measured card height. Drives the dense/veryDense flags that slides read
+  // via BilanCardSizeContext to scale themselves to the visible area
+  // (Android Chrome's URL bar eats 60-100 px off dvh and used to clip the
+  // 3rd runner row). ResizeObserver so the flags flip live when the URL bar
+  // hides on scroll.
+  const [cardHeight, setCardHeight] = useState<number>(0);
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const measure = () => setCardHeight(el.getBoundingClientRect().height);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const cardSize = useMemo<BilanCardSize>(() => {
+    // Slide wrapper padding: 72 px top + 16 px bottom (PlayerFrame below).
+    const slideHeight = Math.max(0, cardHeight - 88);
+    return {
+      cardHeight,
+      slideHeight,
+      dense: slideHeight > 0 && slideHeight <= 640,
+      veryDense: slideHeight > 0 && slideHeight <= 560,
+    };
+  }, [cardHeight]);
 
   const slide = slides[index] ?? slides[0];
   const total = slides.length;
@@ -354,15 +396,17 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
               NobodyRightSlide's FlyChip trajectories are useMemo'd on a
               deterministic seed, so they're identical across mounts. */}
           <div key={index} className="absolute inset-0 z-10 pointer-events-none" style={{ paddingTop: '72px', paddingBottom: '16px' }}>
-            <SlideRenderer
-              slide={slide}
-              data={data}
-              awardRevealed={awardRevealed}
-              awardAnimDone={awardAnimDone}
-              onAwardAnimDone={onAwardAnimDone}
-              year={year}
-              onStart={() => { setStarted(true); setIndex(i => (i === 0 ? 1 : i)); }}
-            />
+            <BilanCardSizeContext.Provider value={cardSize}>
+              <SlideRenderer
+                slide={slide}
+                data={data}
+                awardRevealed={awardRevealed}
+                awardAnimDone={awardAnimDone}
+                onAwardAnimDone={onAwardAnimDone}
+                year={year}
+                onStart={() => { setStarted(true); setIndex(i => (i === 0 ? 1 : i)); }}
+              />
+            </BilanCardSizeContext.Provider>
           </div>
 
           {/* Reveal prompt on award slides until the winner is revealed —
@@ -844,87 +888,34 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
     case 'podium-completed':
     case 'podium-inprogress':
       return <PodiumSlide podium={slide.podium} inProgress={slide.kind === 'podium-inprogress'} />;
-    case 'king': {
-      const [first, second, third] = data.kingOfYear;
-      // Inverted-order podium entrance: 3rd fades in, then 2nd, then the king
-      // pops last — reuses POP_IN / FADE_UP + podiumAnim() so the keyframes
-      // and durations stay locked to PodiumSlide.
+    case 'king':
+      return <KingSlide data={data} year={year} />;
+    case 'most-points-day':
       return (
-        <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <SectionTitle>Le Ballon d'Or {year}</SectionTitle>
-          {/* Runners-up first, aligned under the (yet-to-appear) king. Rendered
-              above the king in source order so the DOM reads left-to-right
-              2 / 3, but the delays make 3 land first. */}
-          {(second || third) && (
-            <div className="mt-6 flex items-end gap-6 order-2">
-              {second && (
-                <div className="flex flex-col items-center" style={{ animation: podiumAnim(FADE_UP, '0.9s') }}>
-                  <Avatar name={second.userName} url={second.profilePictureUrl} size={60} />
-                  <div className={`mt-1 ${TEXT_SECONDARY}`}><b>2.</b> {second.userName} · {second.points}</div>
-                </div>
-              )}
-              {third && (
-                <div className="flex flex-col items-center" style={{ animation: podiumAnim(FADE_UP, '0.2s') }}>
-                  <Avatar name={third.userName} url={third.profilePictureUrl} size={56} />
-                  <div className={`mt-1 ${TEXT_SECONDARY}`}><b>3.</b> {third.userName} · {third.points}</div>
-                </div>
-              )}
-            </div>
-          )}
-          {/* The king lands last, popIn at 1.6 s so the whole winner cluster
-              (avatar + name + points line) arrives together. */}
-          <div className="order-1 flex flex-col items-center" style={{ animation: podiumAnim(POP_IN, '1.6s') }}>
-            <div className="mt-4">
-              <Avatar name={first.userName} url={first.profilePictureUrl} size={160} glow />
-            </div>
-            <div className="font-black text-4xl sm:text-5xl mt-4">👑 {first.userName}</div>
-            <div className={`mt-3 ${TEXT_SECONDARY}`}>
-              <b className="text-[#34d399]">{first.points}</b> points · <b className="text-[#F5C542]">{first.toopils}</b> toopils
-            </div>
-          </div>
-        </div>
-      );
-    }
-    case 'most-points-day': {
-      const [d, ...rest] = data.mostPointsInADay;
-      return (
-        <DayStatSlide
+        <DayStatSlide<BigDay>
           title="Le plus de points en une journée"
           subtitle="le total de points sur une seule journée"
-          avatarUrl={d.profilePictureUrl}
-          name={d.userName}
-          numericValue={d.points}
           valueFormat="int"
           unit="points"
-          date={d.date}
-          competitionName={d.competitionName}
-          competitionLogo={d.competitionLogo}
-          tail={`${d.gamesCount} matchs`}
-          runners={rest.slice(0, 3)}
+          entries={data.mostPointsInADay}
+          numericValueOf={r => r.points}
+          tailOf={r => `${r.gamesCount} matchs`}
           runnerFormat={r => `${r.points} pts`}
         />
       );
-    }
-    case 'best-day-average': {
-      const [one, ...rest] = data.bestDayAverage;
+    case 'best-day-average':
       return (
-        <DayStatSlide
+        <DayStatSlide<BestDayAverage>
           title="La meilleure journée"
           subtitle="le plus de points par match (min. 5 matchs)"
-          avatarUrl={one.profilePictureUrl}
-          name={one.userName}
-          numericValue={one.average}
           valueFormat="float2"
           unit="pt / match"
-          date={one.date}
-          competitionName={one.competitionName}
-          competitionLogo={one.competitionLogo}
-          tail={`${one.points} pts en ${one.gamesCount} matchs`}
-          runners={rest.slice(0, 3)}
+          entries={data.bestDayAverage}
+          numericValueOf={r => r.average}
+          tailOf={r => `${r.points} pts en ${r.gamesCount} matchs`}
           runnerFormat={r => formatFloatFr(r.average)}
         />
       );
-    }
     case 'festival': {
       return (
         <ChapterContent>
@@ -964,27 +955,25 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
     case 'nobody-right':
       return <NobodyRightSlide data={data} />;
     case 'top-bet-score': {
-      const [top, ...rest] = data.topBetScores;
+      const top = data.topBetScores[0];
       return (
         <ScoreRankingSlide
           title="Le prono le plus joué"
           subtitle={<>pronostiqué <b className="text-[#34d399]"><CountInt to={top.count} dur={1.0} delayMs={700} /></b> fois en {year}</>}
-          heroLabel={top.label}
+          entries={data.topBetScores}
           heroAccent="green"
-          runners={rest.slice(0, 3)}
           runnerSuffix={n => `${n} fois`}
         />
       );
     }
     case 'top-final-score': {
-      const [top, ...rest] = data.topActualScores;
+      const top = data.topActualScores[0];
       return (
         <ScoreRankingSlide
           title="Le score final le plus fréquent"
           subtitle={<><b><CountInt to={top.count} dur={1.0} delayMs={700} /></b> matchs sur <CountInt to={data.numbers.footballMatches} dur={1.0} delayMs={700} /> ont fini sur ce score</>}
-          heroLabel={top.label}
+          entries={data.topActualScores}
           heroAccent="gold"
-          runners={rest.slice(0, 3)}
           runnerSuffix={n => `${n} matchs`}
         />
       );
@@ -1052,16 +1041,30 @@ const entrance = podiumAnim;
 const TEXT_SECONDARY = 'text-[15px] sm:text-[16px] text-white/75 leading-snug';
 
 function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProgress: boolean }) {
+  const { dense, veryDense } = useBilanCardSize();
   const first = podium.entries.filter(e => e.position === 1);
   const second = podium.entries.filter(e => e.position === 2);
   const third = podium.entries.filter(e => e.position === 3);
   const tieAtFirst = first.length > 1;
+  // In-progress podiums add two extra lines (En cours pill + "la suite en
+  // janvier"), so the whole column shrinks a notch sooner than a completed
+  // one.
+  const compact = veryDense || (dense && inProgress);
+  const logoSize   = compact ? 'w-16 h-16' : 'w-20 h-20';
+  const logoMb     = compact ? 'mb-2' : 'mb-3';
+  const firstSz    = compact ? 88 : dense ? 100 : 110;
+  const secondSz   = compact ? 56 : dense ? 64 : 70;
+  const thirdSz    = compact ? 48 : dense ? 56 : 60;
+  const barFirst   = compact ? 'h-16' : 'h-24';
+  const barSecond  = compact ? 'h-12' : 'h-16';
+  const barThird   = compact ? 'h-7'  : 'h-10';
+  const podiumGap  = compact ? 'mt-3' : dense ? 'mt-4' : 'mt-6';
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
       {podium.competition.logo ? (
-        <img src={podium.competition.logo} alt="" className="w-20 h-20 bg-white rounded-xl p-2 object-contain mb-3" />
+        <img src={podium.competition.logo} alt="" className={`${logoSize} bg-white rounded-xl p-2 object-contain ${logoMb}`} />
       ) : (
-        <div className="w-20 h-20 bg-white/10 rounded-xl grid place-items-center text-3xl mb-3">🏆</div>
+        <div className={`${logoSize} bg-white/10 rounded-xl grid place-items-center text-3xl ${logoMb}`}>🏆</div>
       )}
       <SectionTitle>
         {podium.competition.name}
@@ -1077,46 +1080,46 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
           En cours
         </div>
       )}
-      <div className="mt-6 flex items-end justify-center gap-4 w-full max-w-sm">
+      <div className={`${podiumGap} flex items-end justify-center gap-4 w-full max-w-sm`}>
         <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: podiumAnim(FADE_UP, '0.8s') }}>
           {second.map(p => (
             <div key={p.userId} className="flex flex-col items-center">
               <div className="text-xl font-extrabold text-[#F5C542]">2</div>
-              <Avatar name={p.userName} url={p.profilePictureUrl} size={70} />
+              <Avatar name={p.userName} url={p.profilePictureUrl} size={secondSz} />
               <div className="mt-2 font-extrabold text-sm">{p.userName}</div>
               <div className="font-black text-lg text-[#34d399]">{p.points} pts</div>
             </div>
           ))}
-          <div className="w-full h-16 mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/60 to-transparent" />
+          <div className={`w-full ${barSecond} mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/60 to-transparent`} />
         </div>
         <div className="flex-1 flex flex-col items-center" style={{ animation: podiumAnim(POP_IN, '0.2s') }}>
           {first.map(p => (
             <div key={p.userId} className="flex flex-col items-center">
               <div className="text-xl font-extrabold text-[#F5C542]">1 🏆</div>
-              <Avatar name={p.userName} url={p.profilePictureUrl} size={110} glow />
+              <Avatar name={p.userName} url={p.profilePictureUrl} size={firstSz} glow />
               <div className="mt-2 font-extrabold text-lg">{p.userName}</div>
               <div className="font-black text-2xl text-[#34d399]">{p.points} pts</div>
             </div>
           ))}
-          <div className="w-full h-24 mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/70 to-transparent" />
+          <div className={`w-full ${barFirst} mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/70 to-transparent`} />
         </div>
         <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: podiumAnim(FADE_UP, '1.2s') }}>
           {third.map(p => (
             <div key={p.userId} className="flex flex-col items-center">
               <div className="text-xl font-extrabold text-[#F5C542]">3</div>
-              <Avatar name={p.userName} url={p.profilePictureUrl} size={60} />
+              <Avatar name={p.userName} url={p.profilePictureUrl} size={thirdSz} />
               <div className="mt-2 font-extrabold text-sm">{p.userName}</div>
               <div className="font-black text-lg text-[#34d399]">{p.points} pts</div>
             </div>
           ))}
-          <div className="w-full h-10 mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/50 to-transparent" />
+          <div className={`w-full ${barThird} mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/50 to-transparent`} />
         </div>
       </div>
       {tieAtFirst && (
-        <div className={`mt-6 ${TEXT_SECONDARY} max-w-xs`}>Égalité à la 1ʳᵉ place</div>
+        <div className={`${compact ? 'mt-3' : 'mt-6'} ${TEXT_SECONDARY} max-w-xs`}>Égalité à la 1ʳᵉ place</div>
       )}
       {inProgress && (
-        <div className={`mt-4 ${TEXT_SECONDARY} max-w-xs`}>Rien n'est joué : la suite en janvier</div>
+        <div className={`${compact ? 'mt-2' : 'mt-4'} ${TEXT_SECONDARY} max-w-xs`}>Rien n'est joué : la suite en janvier</div>
       )}
     </div>
   );
@@ -1185,19 +1188,31 @@ function NextGameBlock({ game, fallbackYear: _fallbackYear }: { game: NextGame; 
 }
 
 function PronoFouHero({ match: m }: { match: AwardMatchContext }) {
+  const { dense, veryDense } = useBilanCardSize();
   const shortName = shortCompetitionName(m.competitionName);
+  // Shrink the three stacked blocks together on short cards — otherwise the
+  // Prono-le-plus-fou hero + match card + context block + three loser rows
+  // overflow the 390×664 viewport.
+  const heroFontSize = veryDense
+    ? 'clamp(32px, 10vw, 44px)'
+    : dense
+      ? 'clamp(40px, 12vw, 52px)'
+      : 'clamp(44px, 14vw, 60px)';
+  const matchCardPad = veryDense ? 'p-2' : 'p-2.5';
+  const matchGap     = veryDense ? 'mt-2' : 'mt-3';
+  const contextGap   = veryDense ? 'mt-1.5' : 'mt-2';
   return (
     <>
       {/* Hero: the bet. The PRONO is what makes the story — it dominates. */}
       <div
         className="mt-2 font-black leading-none text-[#34d399]"
-        style={{ fontSize: 'clamp(44px, 14vw, 60px)' }}
+        style={{ fontSize: heroFontSize }}
       >
         {m.betScore}
       </div>
       {/* Compact match card — festival shell. Final score in gold, smaller
           than the hero bet above it. */}
-      <div className="mt-3 w-full rounded-2xl bg-white/5 border border-white/10 p-2.5 flex items-center justify-center gap-2">
+      <div className={`${matchGap} w-full rounded-2xl bg-white/5 border border-white/10 ${matchCardPad} flex items-center justify-center gap-2`}>
         <TeamLogo name={m.homeTeamName} logo={m.homeTeamLogo} small />
         <div className="text-[11px] flex-1 text-right truncate">{m.homeTeamName}</div>
         <div className="font-extrabold text-base text-[#F5C542]">
@@ -1206,10 +1221,9 @@ function PronoFouHero({ match: m }: { match: AwardMatchContext }) {
         <div className="text-[11px] flex-1 text-left truncate">{m.awayTeamName}</div>
         <TeamLogo name={m.awayTeamName} logo={m.awayTeamLogo} small />
       </div>
-      {/* Two intentional lines so the comp info on line 1 and the date on
-          line 2 never leave a dangling separator dot when the bigger 16i
-          text wraps mid-flex. */}
-      <div className={`mt-2 ${TEXT_SECONDARY} flex flex-col items-center gap-1 max-w-[95%]`}>
+      {/* Context — single flex-wrap line on short cards so the date can tuck
+          up next to the comp instead of taking its own row. */}
+      <div className={`${contextGap} ${TEXT_SECONDARY} flex ${veryDense ? 'flex-row flex-wrap' : 'flex-col'} items-center justify-center gap-x-1.5 gap-y-0.5 max-w-[95%]`}>
         <div className="flex items-center justify-center gap-1.5 flex-wrap">
           <span>Prono&nbsp;: {m.betScore}</span>
           <span aria-hidden>·</span>
@@ -1219,6 +1233,7 @@ function PronoFouHero({ match: m }: { match: AwardMatchContext }) {
           )}
           <span>{shortName}</span>
         </div>
+        {veryDense && <span aria-hidden>·</span>}
         <div>{formatDateFr(m.date, 'short')}</div>
       </div>
     </>
@@ -1231,6 +1246,21 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
   animDone: boolean;
   onAnimDone: () => void;
 }) {
+  const { dense, veryDense } = useBilanCardSize();
+  // Hero sizing — shrink avatar, name and loser row on short cards so the
+  // Éternel-Dauphin-style competition list stays on screen with the runner
+  // rows underneath.
+  const heroEmojiClass  = veryDense ? 'text-4xl' : dense ? 'text-5xl' : 'text-5xl sm:text-6xl';
+  const heroTitleClass  = veryDense ? 'text-xl' : dense ? 'text-2xl' : 'text-2xl sm:text-3xl';
+  const heroDescClass   = veryDense ? 'max-w-sm text-[13px]' : 'max-w-sm';
+  const heroPadTop      = veryDense ? 'pt-3' : dense ? 'pt-4' : 'pt-6';
+  const heroGap         = veryDense ? 'mt-3' : dense ? 'mt-4' : 'mt-5';
+  const winnerAvatarSz  = veryDense ? 76 : dense ? 88 : 110;
+  const winnerMatchSz   = veryDense ? 72 : dense ? 84 : 96;
+  const winnerNameClass = veryDense ? 'text-xl' : dense ? 'text-2xl' : 'text-2xl sm:text-3xl';
+  const coAvatarSz      = veryDense ? 52 : dense ? 58 : 64;
+  const loserRowClass   = veryDense ? 'h-[36px]' : dense ? 'h-[40px]' : 'h-[44px]';
+  const loserGap        = veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
   const rankedTop4 = useMemo(() => award.nominees.slice(0, 4), [award.nominees]);
   const winners = useMemo(() => award.nominees.slice(0, award.winners), [award.nominees, award.winners]);
   const losers = useMemo(() => award.nominees.slice(award.winners), [award.nominees, award.winners]);
@@ -1303,18 +1333,18 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
   // and the hero view so the swap doesn't restart those entrance animations.
   const header = (
     <>
-      <div className="text-5xl sm:text-6xl mb-2 animate-[popIn_0.5s_both]">{award.emoji}</div>
-      <div className="font-extrabold text-2xl sm:text-3xl animate-[fadeInUp_0.6s_0.1s_both]">{award.title}</div>
-      <div className={`mt-1 ${TEXT_SECONDARY} max-w-sm animate-[fadeInUp_0.6s_0.3s_both]`}>{award.description}</div>
+      <div className={`${heroEmojiClass} mb-2 animate-[popIn_0.5s_both]`}>{award.emoji}</div>
+      <div className={`font-extrabold ${heroTitleClass} animate-[fadeInUp_0.6s_0.1s_both]`}>{award.title}</div>
+      <div className={`mt-1 ${TEXT_SECONDARY} ${heroDescClass} animate-[fadeInUp_0.6s_0.3s_both]`}>{award.description}</div>
     </>
   );
 
   if (animDone) {
     const isCoWinners = winners.length > 1;
     return (
-      <div className="h-full flex flex-col items-center text-center px-5 pt-6">
+      <div className={`h-full flex flex-col items-center text-center px-5 ${heroPadTop}`}>
         {header}
-        <div className="mt-5 flex-1 w-full max-w-sm">
+        <div className={`${heroGap} flex-1 w-full max-w-sm`}>
           <div className="flex flex-col items-center justify-center h-full gap-3 animate-[fadeInUp_0.4s_both]">
             {isCoWinners ? (
               // Condensed co-winner layout: small avatars side by side so all
@@ -1326,7 +1356,7 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
                 <div className="flex items-start justify-center gap-3 w-full">
                   {winners.map(n => (
                     <div key={n.userId} className="flex flex-col items-center flex-1 min-w-0">
-                      <Avatar name={n.userName} url={n.profilePictureUrl} size={64} glow />
+                      <Avatar name={n.userName} url={n.profilePictureUrl} size={coAvatarSz} glow />
                       <div className="mt-2 font-black text-base leading-tight truncate w-full">{n.userName}</div>
                       <div className="mt-0.5 text-sm font-extrabold text-[#34d399]">{n.valueLong ?? n.value}</div>
                       {n.competitionList && n.competitionList.length > 0 && (
@@ -1354,10 +1384,10 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
                 <Avatar
                   name={n.userName}
                   url={n.profilePictureUrl}
-                  size={n.match ? 96 : 110}
+                  size={n.match ? winnerMatchSz : winnerAvatarSz}
                   glow
                 />
-                <div className="mt-3 font-black text-2xl sm:text-3xl">{n.userName}</div>
+                <div className={`mt-3 font-black ${winnerNameClass}`}>{n.userName}</div>
                 {n.match ? (
                   <PronoFouHero match={n.match} />
                 ) : (
@@ -1372,7 +1402,7 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
                       // competition with its logo and short name, so long
                       // chains ("LdC 25/26 et LdC 26/27 et Mondial 2026") no
                       // longer wrap and overlap the name.
-                      <div className={`mt-2 ${TEXT_SECONDARY} flex flex-col items-center gap-1`}>
+                      <div className={`mt-2 ${TEXT_SECONDARY} flex flex-col items-center ${veryDense ? 'gap-0.5 text-[13px]' : 'gap-1'}`}>
                         {n.competitionList.map(c => (
                           <div key={c.id} className="flex items-center justify-center gap-1.5">
                             {c.logo ? (
@@ -1396,9 +1426,9 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
               // compressed into one "Nommés : …" line. Short values only
               // (the shared `value` string is already short; competition
               // chains live on the winner hero as logo lines).
-              <div className="mt-4 w-full divide-y divide-white/10 animate-[fadeInUp_0.5s_0.2s_both]">
+              <div className={`${loserGap} w-full divide-y divide-white/10 animate-[fadeInUp_0.5s_0.2s_both]`}>
                 {losers.map((r) => (
-                  <div key={r.userId} className="flex items-center gap-3 h-[44px]">
+                  <div key={r.userId} className={`flex items-center gap-3 ${loserRowClass}`}>
                     <div className="w-5 text-[13px] text-white/60 text-right">{r.rank}</div>
                     <Avatar name={r.userName} url={r.profilePictureUrl} size={28} />
                     <div className="flex-1 text-left min-w-0 leading-snug truncate">
@@ -1416,9 +1446,9 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
   }
 
   return (
-    <div className="h-full flex flex-col items-center text-center px-5 pt-6">
+    <div className={`h-full flex flex-col items-center text-center px-5 ${heroPadTop}`}>
       {header}
-      <div className="mt-5 flex-1 w-full max-w-sm">
+      <div className={`${heroGap} flex-1 w-full max-w-sm`}>
         <div className="grid grid-cols-2 gap-x-3 gap-y-3 pt-2">
           {gridNominees.map((n, i) => {
             const isWinner = n.userId === winnerId;
@@ -1492,14 +1522,21 @@ function formatCountSample(current: number, sample: string): string {
 }
 
 function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: number }) {
+  const { dense, veryDense } = useBilanCardSize();
+  const avatarSize = veryDense ? 84 : dense ? 96 : 110;
+  const nameClass  = veryDense ? 'text-xl' : 'text-2xl';
+  const topGap     = veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
+  const nameGap    = veryDense ? 'mt-2' : 'mt-3';
+  const gridGap    = veryDense ? 'mt-3' : 'mt-4';
+  const awardsGap  = veryDense ? 'mt-4' : 'mt-6';
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
       <SectionTitle>Ton année {year}</SectionTitle>
-      <div className="mt-4" style={{ animation: entrance(POP_IN, '0.3s') }}>
-        <Avatar name={personal.userName} url={personal.profilePictureUrl} size={110} glow />
+      <div className={topGap} style={{ animation: entrance(POP_IN, '0.3s') }}>
+        <Avatar name={personal.userName} url={personal.profilePictureUrl} size={avatarSize} glow />
       </div>
-      <div className="mt-3 font-extrabold text-2xl" style={{ animation: entrance(FADE_UP, '0.6s') }}>{personal.userName}</div>
-      <div className="mt-4 grid grid-cols-2 gap-3 w-full max-w-sm">
+      <div className={`${nameGap} font-extrabold ${nameClass}`} style={{ animation: entrance(FADE_UP, '0.6s') }}>{personal.userName}</div>
+      <div className={`${gridGap} grid grid-cols-2 gap-3 w-full max-w-sm`}>
         <SmallStat n={personal.points}  label="points"                            delayMs={800}  />
         <SmallStat n={personal.toopils} label="toopils"                 gold      delayMs={950}  />
         <SmallStat n={`#${personal.rank}`} label={`sur ${personal.totalPlayers}`} delayMs={1100} />
@@ -1509,7 +1546,7 @@ function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: numb
           <SmallStat n="—" label="meilleure journée" delayMs={1250} />
         )}
       </div>
-      <div className="mt-6 w-full max-w-sm" style={{ animation: entrance(FADE_UP, '1.6s') }}>
+      <div className={`${awardsGap} w-full max-w-sm`} style={{ animation: entrance(FADE_UP, '1.6s') }}>
         {personal.awardsWon.length > 0 && (
           <>
             <div className="text-[13px] font-semibold text-white/75 uppercase tracking-wider mb-1">🏆 Trophées gagnés</div>
@@ -1526,6 +1563,83 @@ function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: numb
           <div className={TEXT_SECONDARY}>Pas de trophée cette année — à {year + 1}&nbsp;!</div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Le Ballon d'Or (chapter 3 finale): inverted-order podium entrance — 3rd
+ * fades in, then 2nd, then the king pops last — on a shared staggered
+ * timeline with PodiumSlide. On a tied top, the king cluster becomes a
+ * co-king row (small avatars side by side) so a shared crown isn't awarded
+ * to one of two tied players; capped at 3. Sized from BilanCardSizeContext
+ * so the 160-px king avatar shrinks on short cards before the layout gets
+ * close to clipping.
+ */
+function KingSlide({ data, year }: { data: BilanOutput; year: number }) {
+  const { dense, veryDense } = useBilanCardSize();
+  const firstPlace = useMemo(
+    () => data.kingOfYear.filter(k => k.rank === 1).slice(0, 3),
+    [data.kingOfYear],
+  );
+  const runnersUp = useMemo(() => data.kingOfYear.filter(k => k.rank > 1), [data.kingOfYear]);
+  // Inverted animation delays — same pattern as the single-king path, so
+  // whichever branch renders, the final cluster lands last.
+  const second = runnersUp.find(k => k.rank === 2) ?? null;
+  const third = runnersUp.find(k => k.rank === 3) ?? null;
+  const kingAvatarSize   = veryDense ? 112 : dense ? 136 : 160;
+  const coKingAvatarSize = veryDense ? 76 : dense ? 88 : 104;
+  const runnerAvatarSize = veryDense ? 52 : 60;
+  const kingNameClass    = veryDense ? 'text-3xl' : dense ? 'text-[2.25rem]' : 'text-4xl sm:text-5xl';
+  const coKingNameClass  = veryDense ? 'text-lg' : dense ? 'text-xl' : 'text-2xl';
+  return (
+    <div className="h-full flex flex-col items-center justify-center text-center px-6">
+      <SectionTitle>Le Ballon d'Or {year}</SectionTitle>
+      {(second || third) && (
+        <div className="mt-6 flex items-end gap-6 order-2">
+          {second && (
+            <div className="flex flex-col items-center" style={{ animation: podiumAnim(FADE_UP, '0.9s') }}>
+              <Avatar name={second.userName} url={second.profilePictureUrl} size={runnerAvatarSize} />
+              <div className={`mt-1 ${TEXT_SECONDARY}`}><b>2.</b> {second.userName} · {second.points}</div>
+            </div>
+          )}
+          {third && (
+            <div className="flex flex-col items-center" style={{ animation: podiumAnim(FADE_UP, '0.2s') }}>
+              <Avatar name={third.userName} url={third.profilePictureUrl} size={runnerAvatarSize - 4} />
+              <div className={`mt-1 ${TEXT_SECONDARY}`}><b>3.</b> {third.userName} · {third.points}</div>
+            </div>
+          )}
+        </div>
+      )}
+      {firstPlace.length <= 1 ? (
+        <div className="order-1 flex flex-col items-center" style={{ animation: podiumAnim(POP_IN, '1.6s') }}>
+          <div className="mt-4">
+            <Avatar name={firstPlace[0]?.userName ?? ''} url={firstPlace[0]?.profilePictureUrl ?? null} size={kingAvatarSize} glow />
+          </div>
+          <div className={`font-black ${kingNameClass} mt-4`}>👑 {firstPlace[0]?.userName}</div>
+          <div className={`mt-3 ${TEXT_SECONDARY}`}>
+            <b className="text-[#34d399]">{firstPlace[0]?.points}</b> points · <b className="text-[#F5C542]">{firstPlace[0]?.toopils}</b> toopils
+          </div>
+        </div>
+      ) : (
+        /* Co-kings — the trophy is shared, no single avatar oversized. Each
+           tied king keeps their own toopils count (same points by
+           definition) so the row reads as a true draw. */
+        <div className="order-1 flex flex-col items-center w-full" style={{ animation: podiumAnim(POP_IN, '1.6s') }}>
+          <div className="text-3xl mt-4">👑</div>
+          <div className="mt-2 flex items-start justify-center gap-3 w-full max-w-sm">
+            {firstPlace.map(k => (
+              <div key={k.userId} className="flex flex-col items-center flex-1 min-w-0">
+                <Avatar name={k.userName} url={k.profilePictureUrl} size={coKingAvatarSize} glow />
+                <div className={`mt-2 font-black ${coKingNameClass} leading-tight truncate w-full`}>{k.userName}</div>
+                <div className={`mt-1 ${TEXT_SECONDARY} text-[12px]`}>
+                  <b className="text-[#34d399]">{k.points}</b> pts · <b className="text-[#F5C542]">{k.toopils}</b> toopils
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1628,44 +1742,70 @@ const FlyChip = memo(function FlyChip({
 
 // --- Small building blocks ----------------------------------------------
 
+type DayStatEntry = {
+  userId: string;
+  userName: string;
+  profilePictureUrl: string | null;
+  date: string;
+  rank: number;
+  competitionName: string;
+  competitionLogo: string | null;
+};
+
 /**
  * Simplified day-stat slide (16g add-on #3): title → subtitle → gold-ringed
  * avatar → bold name → big green value + small unit (count-up) → single muted
  * context line → up to 3 runner-up rows separated by hairlines. No bordered
- * chips, no bordered cards. Vertically centred in the card with ≥ 24 px of
- * bottom clearance. Entrance sequence staged per add-on #2 (avatar popIn,
- * everything else fadeInUp, runners slide in from the right one by one).
+ * chips, no bordered cards. Entrance sequence staged per add-on #2 (avatar
+ * popIn, everything else fadeInUp, runners slide in from the right one by
+ * one).
+ *
+ * Tied-1st handling (16p): the caller passes the full top-N list and we
+ * split it on `rank === 1` ourselves. When 2+ entries tie for 1st we render
+ * them as a condensed co-winner row (same shape as AwardSlide's co-winners,
+ * smaller avatars side by side, shared big value above) so the loser list
+ * doesn't lead with a "1 Renato" that reads like a second winner.
+ *
+ * Overflow handling (16p): sized from the measured card height via
+ * BilanCardSizeContext so Android Chrome's URL-bar bite no longer clips the
+ * last runner row. `dense` shrinks avatar/number/gaps; `veryDense` also
+ * drops the lowest runner as a last resort instead of scrolling it off
+ * screen.
  */
-function DayStatSlide<R extends { userId: string; userName: string; profilePictureUrl: string | null; date: string; rank: number }>({
+const DAY_STAT_WINNER_CAP = 3;
+function DayStatSlide<R extends DayStatEntry>({
   title,
   subtitle,
-  avatarUrl,
-  name,
-  numericValue,
   valueFormat,
   unit,
-  date,
-  competitionName,
-  competitionLogo,
-  tail,
-  runners,
+  entries,
+  numericValueOf,
+  tailOf,
   runnerFormat,
 }: {
   title: string;
   subtitle?: string;
-  avatarUrl: string | null;
-  name: string;
-  numericValue: number;
   valueFormat: 'int' | 'float2';
   unit: string;
-  date: string;
-  competitionName: string;
-  competitionLogo: string | null;
-  tail: string;
-  runners: ReadonlyArray<R>;
+  entries: ReadonlyArray<R>;
+  numericValueOf: (r: R) => number;
+  tailOf: (r: R) => string;
   runnerFormat: (r: R) => string;
 }) {
-  const shortName = shortCompetitionName(competitionName);
+  const { dense, veryDense } = useBilanCardSize();
+  const winners = useMemo(
+    () => entries.filter(e => e.rank === 1).slice(0, DAY_STAT_WINNER_CAP),
+    [entries],
+  );
+  const runnersAll = useMemo(() => entries.filter(e => e.rank > 1), [entries]);
+  // veryDense drops the lowest runner — we'd rather lose rank-4 than clip
+  // it under the "toopil.app" footer. dense keeps all 3.
+  const runners = useMemo(
+    () => runnersAll.slice(0, veryDense ? 2 : 3),
+    [runnersAll, veryDense],
+  );
+  const heroValue = winners.length > 0 ? numericValueOf(winners[0]) : 0;
+
   // Timing — kept low so the whole sequence resolves in < 2 s.
   const DELAY_SUBTITLE  = '0.15s';
   const DELAY_AVATAR    = '0.35s';
@@ -1676,57 +1816,112 @@ function DayStatSlide<R extends { userId: string; userName: string; profilePictu
   const RUNNERS_BASE_MS = 1500;
   const RUNNERS_STEP_MS = 180;
 
+  // Density-driven sizing. Each knob bumps down a notch on dense, further on
+  // veryDense. Kept here so the whole slide shrinks consistently (not just
+  // the avatar) when the card is short.
+  const avatarSize    = veryDense ? 72 : dense ? 84 : 96;
+  const coAvatarSize  = veryDense ? 52 : dense ? 58 : 64;
+  const numberClass   = veryDense ? 'text-[48px]' : dense ? 'text-[56px]' : 'text-[64px]';
+  const unitClass     = veryDense ? 'text-[16px]' : dense ? 'text-[18px]' : 'text-[20px]';
+  const nameClass     = veryDense ? 'text-[20px]' : dense ? 'text-[23px]' : 'text-[26px]';
+  const heroTopGap    = veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
+  const nameGap       = veryDense ? 'mt-1' : 'mt-3';
+  const contextGap    = veryDense ? 'mt-1.5' : 'mt-3';
+  const runnersGap    = veryDense ? 'mt-3' : dense ? 'mt-4' : 'mt-6';
+  const runnerHeight  = veryDense ? 'h-[44px]' : dense ? 'h-[48px]' : 'h-[52px]';
+
+  const renderContext = (e: R) => (
+    // One line that wraps naturally (date · logo · comp · tail). On a wide
+    // enough card everything fits on one row; narrow phones wrap tail onto
+    // its own line. Was two forced lines before — that pushed the hero down
+    // and clipped the last runner row on 412-px Android Chrome.
+    <div className="flex items-center justify-center gap-x-1.5 gap-y-0.5 flex-wrap">
+      <span>{formatDateFr(e.date, 'short')}</span>
+      <span aria-hidden>·</span>
+      {e.competitionLogo && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={e.competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
+      )}
+      <span>{shortCompetitionName(e.competitionName)}</span>
+      <span aria-hidden>·</span>
+      <span>{tailOf(e)}</span>
+    </div>
+  );
+
+  const heroValueNode = (
+    <div
+      className="flex items-baseline justify-center gap-2"
+      style={{ animation: entrance(FADE_UP, DELAY_VALUE_CSS) }}
+    >
+      <span className={`font-black leading-none text-[#34d399] ${numberClass}`}>
+        {valueFormat === 'int'
+          ? <CountInt to={heroValue} dur={1.1} delayMs={DELAY_VALUE_MS} />
+          : <CountFloat to={heroValue} dur={1.1} delayMs={DELAY_VALUE_MS} decimals={2} />}
+      </span>
+      <span className={`font-extrabold text-white/75 ${unitClass}`}>{unit}</span>
+    </div>
+  );
+
   return (
     <ChapterContent>
       <SlideHeader title={title} subtitle={subtitle} subtitleDelay={DELAY_SUBTITLE} />
 
-      <div className="mt-4 flex flex-col items-center">
-        <div style={{ animation: entrance(POP_IN, DELAY_AVATAR) }}>
-          <Avatar name={name} url={avatarUrl} size={96} glow />
-        </div>
-        <div
-          className="mt-3 font-extrabold text-[26px] leading-tight"
-          style={{ animation: entrance(FADE_UP, DELAY_NAME) }}
-        >
-          {name}
-        </div>
-        <div
-          className="mt-1 flex items-baseline justify-center gap-2"
-          style={{ animation: entrance(FADE_UP, DELAY_VALUE_CSS) }}
-        >
-          <span className="font-black leading-none text-[#34d399] text-[64px]">
-            {valueFormat === 'int'
-              ? <CountInt to={numericValue} dur={1.1} delayMs={DELAY_VALUE_MS} />
-              : <CountFloat to={numericValue} dur={1.1} delayMs={DELAY_VALUE_MS} decimals={2} />}
-          </span>
-          <span className="text-[20px] font-extrabold text-white/75">{unit}</span>
-        </div>
-        {/* Two intentional lines — same fix as the outro's NextGameBlock. Date
-            + comp on line 1, "X pts en Y matchs" / "en Y matchs" on line 2,
-            no trailing separator dot. */}
-        <div
-          className={`mt-3 ${TEXT_SECONDARY} flex flex-col items-center gap-1 max-w-[90%]`}
-          style={{ animation: entrance(FADE_UP, DELAY_CONTEXT) }}
-        >
-          <div className="flex items-center justify-center gap-1.5 flex-wrap">
-            <span>{formatDateFr(date, 'short')}</span>
-            <span aria-hidden>·</span>
-            {competitionLogo && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
-            )}
-            <span>{shortName}</span>
+      {winners.length <= 1 ? (
+        <div className={`${heroTopGap} flex flex-col items-center`}>
+          <div style={{ animation: entrance(POP_IN, DELAY_AVATAR) }}>
+            <Avatar name={winners[0]?.userName ?? ''} url={winners[0]?.profilePictureUrl ?? null} size={avatarSize} glow />
           </div>
-          <div>{tail}</div>
+          <div
+            className={`${nameGap} font-extrabold leading-tight ${nameClass}`}
+            style={{ animation: entrance(FADE_UP, DELAY_NAME) }}
+          >
+            {winners[0]?.userName}
+          </div>
+          <div className="mt-1">{heroValueNode}</div>
+          <div
+            className={`${contextGap} ${TEXT_SECONDARY} max-w-[92%]`}
+            style={{ animation: entrance(FADE_UP, DELAY_CONTEXT) }}
+          >
+            {winners[0] && renderContext(winners[0])}
+          </div>
         </div>
-      </div>
+      ) : (
+        /* Co-winner compact row — shared big value above, small avatars side
+           by side with each winner's own date/competition/tail below. Cap 3
+           so a four-way tie can't overflow horizontally; the condensed cell
+           width matches AwardSlide's co-winner layout. */
+        <div className={`${heroTopGap} flex flex-col items-center w-full`}>
+          <div style={{ animation: entrance(FADE_UP, DELAY_VALUE_CSS) }}>{heroValueNode}</div>
+          <div
+            className={`${nameGap} flex items-start justify-center gap-2 w-full max-w-sm`}
+            style={{ animation: entrance(POP_IN, DELAY_AVATAR) }}
+          >
+            {winners.map(w => (
+              <div key={`${w.userId}-${w.date}`} className="flex flex-col items-center flex-1 min-w-0">
+                <Avatar name={w.userName} url={w.profilePictureUrl} size={coAvatarSize} glow />
+                <div className="mt-1.5 font-black text-[15px] leading-tight truncate w-full">{w.userName}</div>
+                <div className={`mt-1 ${TEXT_SECONDARY} text-[12px] leading-snug flex flex-col items-center gap-0.5 w-full`}>
+                  <div className="flex items-center justify-center gap-1 max-w-full">
+                    {w.competitionLogo && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={w.competitionLogo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] shrink-0" />
+                    )}
+                    <span className="leading-tight">{formatDateFr(w.date, 'short')}</span>
+                  </div>
+                  <div className="leading-tight">{tailOf(w)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {runners.length > 0 && (
-        <div className="mt-6 self-center w-[85%] max-w-sm divide-y divide-white/10">
+        <div className={`${runnersGap} self-center w-[85%] max-w-sm divide-y divide-white/10`}>
           {runners.map((r, i) => (
             <div
               key={`${r.userId}-${r.date}-${i}`}
-              className="flex items-center gap-3 h-[52px]"
+              className={`flex items-center gap-3 ${runnerHeight}`}
               style={{ animation: entrance(FADE_RIGHT, `${(RUNNERS_BASE_MS + i * RUNNERS_STEP_MS) / 1000}s`) }}
             >
               <div className="w-5 text-[13px] text-white/60 text-right">{r.rank}</div>
@@ -1753,38 +1948,72 @@ function DayStatSlide<R extends { userId: string; userName: string; profilePictu
 function ScoreRankingSlide({
   title,
   subtitle,
-  heroLabel,
+  entries,
   heroAccent,
-  runners,
   runnerSuffix,
 }: {
   title: string;
   subtitle: React.ReactNode;
-  heroLabel: string;
+  entries: ReadonlyArray<{ label: string; count: number; rank: number }>;
   heroAccent: 'green' | 'gold';
-  runners: ReadonlyArray<{ label: string; count: number; rank: number }>;
   runnerSuffix: (count: number) => string;
 }) {
+  const { dense, veryDense } = useBilanCardSize();
   const heroColor = heroAccent === 'gold' ? 'text-[#F5C542]' : 'text-[#34d399]';
+  // Split on rank===1 so a tied top score shows every label in the hero
+  // (same rule as DayStatSlide) instead of a lone winner above a "1 <label>"
+  // row that looks like a second winner.
+  const winners = useMemo(() => entries.filter(e => e.rank === 1).slice(0, 3), [entries]);
+  const runnersAll = useMemo(() => entries.filter(e => e.rank > 1), [entries]);
+  const runners = useMemo(
+    () => runnersAll.slice(0, veryDense ? 2 : 3),
+    [runnersAll, veryDense],
+  );
   const RUNNERS_BASE_MS = 1300;
   const RUNNERS_STEP_MS = 180;
+  const heroClass = veryDense
+    ? 'text-[56px]'
+    : dense
+      ? 'text-[64px] sm:text-[72px]'
+      : 'text-[72px] sm:text-[88px]';
+  const coHeroClass = veryDense
+    ? 'text-[40px]'
+    : dense
+      ? 'text-[48px]'
+      : 'text-[56px]';
+  const runnerHeight = veryDense ? 'h-[44px]' : dense ? 'h-[48px]' : 'h-[52px]';
+  const runnersGap = veryDense ? 'mt-3' : dense ? 'mt-4' : 'mt-6';
+  const heroGap = veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
   return (
     <ChapterContent>
       <SlideHeader title={title} subtitle={subtitle} accent={heroAccent} />
-      <div className="mt-4 flex flex-col items-center">
-        <div
-          className={`font-black leading-none ${heroColor} text-[72px] sm:text-[88px]`}
-          style={{ animation: entrance(POP_IN, '0.3s') }}
-        >
-          {heroLabel}
-        </div>
+      <div className={`${heroGap} flex flex-col items-center`}>
+        {winners.length <= 1 ? (
+          <div
+            className={`font-black leading-none ${heroColor} ${heroClass}`}
+            style={{ animation: entrance(POP_IN, '0.3s') }}
+          >
+            {winners[0]?.label}
+          </div>
+        ) : (
+          <div
+            className="flex items-baseline justify-center gap-4 flex-wrap"
+            style={{ animation: entrance(POP_IN, '0.3s') }}
+          >
+            {winners.map(w => (
+              <div key={w.label} className={`font-black leading-none ${heroColor} ${coHeroClass}`}>
+                {w.label}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
       {runners.length > 0 && (
-        <div className="mt-6 self-center w-[85%] max-w-sm divide-y divide-white/10">
+        <div className={`${runnersGap} self-center w-[85%] max-w-sm divide-y divide-white/10`}>
           {runners.map((r, i) => (
             <div
               key={`${r.label}-${i}`}
-              className="flex items-center gap-3 h-[52px]"
+              className={`flex items-center gap-3 ${runnerHeight}`}
               style={{ animation: entrance(FADE_RIGHT, `${(RUNNERS_BASE_MS + i * RUNNERS_STEP_MS) / 1000}s`) }}
             >
               <div className="w-5 text-[13px] text-white/60 text-right">{r.rank}</div>

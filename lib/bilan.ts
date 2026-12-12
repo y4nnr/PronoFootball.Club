@@ -112,6 +112,7 @@ export interface CompetitionPodium {
 export interface PlayerPoints extends PersonRef {
   points: number;
   toopils: number;
+  rank: number;                   // 1..N, ties share rank (Ballon d'Or)
 }
 
 export interface BigDay extends PersonRef {
@@ -530,6 +531,7 @@ export function computeBilan(input: BilanInput): BilanOutput {
       ...userRef(userById.get(r.userId), r.userId),
       points: r.points,
       toopils: r.toopils,
+      rank: r.rank,
     }),
   );
 
