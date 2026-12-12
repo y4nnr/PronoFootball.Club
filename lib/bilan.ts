@@ -118,6 +118,7 @@ export interface BigDay extends PersonRef {
   date: string;                 // yyyy-mm-dd
   points: number;
   gamesCount: number;           // games the player bet on that day
+  rank: number;                 // 1..N, ties share rank
   competitionName: string;
   competitionLogo: string | null;
 }
@@ -127,6 +128,7 @@ export interface BestDayAverage extends PersonRef {
   points: number;
   gamesCount: number;
   average: number;              // points / gamesCount
+  rank: number;                 // 1..N, ties share rank
   competitionName: string;
   competitionLogo: string | null;
 }
@@ -147,6 +149,7 @@ export interface ScoreCount {
   away: number;
   label: string;                 // "2-1"
   count: number;
+  rank: number;                  // 1..N, ties share rank
 }
 
 export interface AwardNominee extends PersonRef {
@@ -262,6 +265,27 @@ function topNWithTies<T extends { _key: number }>(
     out.push(Object.assign({}, item, { rank }));
     placed++;
     lastKey = item._key;
+  }
+  return out;
+}
+
+// Assign 1..N ranks to a sorted-by-count row set, with ties (equal counts)
+// sharing the previous rank. Input is expected to already be sorted desc by
+// count; we only compute rank numbers here.
+function rankByCount<R extends { home: number; away: number; count: number }>(sorted: R[]): ScoreCount[] {
+  const out: ScoreCount[] = [];
+  let rank = 0;
+  let lastCount: number | null = null;
+  for (let i = 0; i < sorted.length; i++) {
+    const r = sorted[i];
+    if (lastCount === null || r.count !== lastCount) rank = i + 1;
+    lastCount = r.count;
+    out.push({
+      home: r.home, away: r.away,
+      label: `${r.home}-${r.away}`,
+      count: r.count,
+      rank,
+    });
   }
   return out;
 }
@@ -567,6 +591,7 @@ export function computeBilan(input: BilanInput): BilanOutput {
     date: a.dateKey,
     points: a.points,
     gamesCount: a.gamesCount,
+    rank: a.rank,
     competitionName: compById.get(a.competitionId)?.name ?? 'Compétition',
     competitionLogo: compById.get(a.competitionId)?.logo ?? null,
   }));
@@ -587,6 +612,7 @@ export function computeBilan(input: BilanInput): BilanOutput {
     points: a.points,
     gamesCount: a.gamesCount,
     average: a.average,
+    rank: a.rank,
     competitionName: compById.get(a.competitionId)?.name ?? 'Compétition',
     competitionLogo: compById.get(a.competitionId)?.logo ?? null,
   }));
@@ -640,14 +666,11 @@ export function computeBilan(input: BilanInput): BilanOutput {
     if (v) v.count += 1;
     else betScoreCount.set(k, { home: b.score1, away: b.score2, count: 1 });
   }
-  const topBetScores: ScoreCount[] = Array.from(betScoreCount.values())
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 4)
-    .map(r => ({
-      home: r.home, away: r.away,
-      label: `${r.home}-${r.away}`,
-      count: r.count,
-    }));
+  const topBetScores: ScoreCount[] = rankByCount(
+    Array.from(betScoreCount.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 4),
+  );
 
   const actualScoreCount = new Map<string, { home: number; away: number; count: number }>();
   for (const g of yearFootballGames) {
@@ -656,14 +679,11 @@ export function computeBilan(input: BilanInput): BilanOutput {
     if (v) v.count += 1;
     else actualScoreCount.set(k, { home: g.homeScore, away: g.awayScore, count: 1 });
   }
-  const topActualScores: ScoreCount[] = Array.from(actualScoreCount.values())
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 4)
-    .map(r => ({
-      home: r.home, away: r.away,
-      label: `${r.home}-${r.away}`,
-      count: r.count,
-    }));
+  const topActualScores: ScoreCount[] = rankByCount(
+    Array.from(actualScoreCount.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 4),
+  );
 
   // -------- Awards -------------------------------------------------------
   const awards = computeAwards({
@@ -903,15 +923,6 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     return s.length % 2 === 1 ? s[m] : (s[m - 1] + s[m]) / 2;
   };
 
-  // Human-readable hours-before-kickoff for Le Prévoyant's hero.
-  // "2 j 4 h avant" / "2 j avant" when ≥ 24 h, else "18 h avant".
-  const fmtHoursAvantLong = (hours: number): string => {
-    if (hours < 24) return `${hours} h avant`;
-    const d = Math.floor(hours / 24);
-    const h = hours % 24;
-    return h === 0 ? `${d} j avant` : `${d} j ${h} h avant`;
-  };
-
   // --- 1. Prono le plus fou — biggest total-goals prediction, then biggest
   // |home − away| diff as a tie-break on RANK (not just order), so the
   // ceremony has a clear winner: 7-0 ranks 1, 6-1 ranks 2, 4-3 ranks 3 even
@@ -972,11 +983,13 @@ function computeAwards(ctx: AwardsCtx): Award[] {
   // Rank on the displayed rounded hours (not the raw median) so two players
   // whose medians round to the same hour share a rank visibly — no "52 h"
   // vs "52 h" split into distinct 1st and 2nd places.
+  // Use the same "N h avant" format on the hero and the rows (dropping the
+  // "N j M h" long form) so the winner and runners read in the same units.
   const prevoyant = topNWithTiesSimple(prevoyantPool, p => Math.round(p.h), 'desc', 4)
     .map(p => {
       const hours = Math.round(p.h);
       const base = asNom(p.userId, `${hours} h avant`, hours, p.rank);
-      return { ...base, valueLong: fmtHoursAvantLong(hours) };
+      return base;
     });
 
   // --- 6. Distrait — games the user was in but didn't bet on -------------

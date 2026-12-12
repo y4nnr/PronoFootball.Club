@@ -1636,7 +1636,7 @@ const FlyChip = memo(function FlyChip({
  * bottom clearance. Entrance sequence staged per add-on #2 (avatar popIn,
  * everything else fadeInUp, runners slide in from the right one by one).
  */
-function DayStatSlide<R extends { userId: string; userName: string; profilePictureUrl: string | null; date: string }>({
+function DayStatSlide<R extends { userId: string; userName: string; profilePictureUrl: string | null; date: string; rank: number }>({
   title,
   subtitle,
   avatarUrl,
@@ -1729,7 +1729,7 @@ function DayStatSlide<R extends { userId: string; userName: string; profilePictu
               className="flex items-center gap-3 h-[52px]"
               style={{ animation: entrance(FADE_RIGHT, `${(RUNNERS_BASE_MS + i * RUNNERS_STEP_MS) / 1000}s`) }}
             >
-              <div className="w-5 text-[13px] text-white/60 text-right">{i + 2}</div>
+              <div className="w-5 text-[13px] text-white/60 text-right">{r.rank}</div>
               <Avatar name={r.userName} url={r.profilePictureUrl} size={28} />
               <div className="flex-1 text-left min-w-0 leading-snug truncate">
                 <span className="font-extrabold text-[17px]">{r.userName}</span>
@@ -1762,7 +1762,7 @@ function ScoreRankingSlide({
   subtitle: React.ReactNode;
   heroLabel: string;
   heroAccent: 'green' | 'gold';
-  runners: ReadonlyArray<{ label: string; count: number }>;
+  runners: ReadonlyArray<{ label: string; count: number; rank: number }>;
   runnerSuffix: (count: number) => string;
 }) {
   const heroColor = heroAccent === 'gold' ? 'text-[#F5C542]' : 'text-[#34d399]';
@@ -1787,7 +1787,7 @@ function ScoreRankingSlide({
               className="flex items-center gap-3 h-[52px]"
               style={{ animation: entrance(FADE_RIGHT, `${(RUNNERS_BASE_MS + i * RUNNERS_STEP_MS) / 1000}s`) }}
             >
-              <div className="w-5 text-[13px] text-white/60 text-right">{i + 2}</div>
+              <div className="w-5 text-[13px] text-white/60 text-right">{r.rank}</div>
               <div className="flex-1 text-left min-w-0 leading-snug">
                 <span className={`font-extrabold text-[22px] ${heroColor}`}>{r.label}</span>
               </div>
