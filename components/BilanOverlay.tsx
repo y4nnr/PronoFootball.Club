@@ -32,7 +32,7 @@ type ChapterId = 'competitions' | 'numbers' | 'ceremony';
 
 type Slide =
   | { kind: 'intro-start' }
-  | { kind: 'chapter'; id: ChapterId; number: number; title: string; emoji: string; competitions?: ReadonlyArray<CompetitionRef> }
+  | { kind: 'chapter'; id: ChapterId; number: number; title: string; emoji: string }
   | { kind: 'competitions' }
   | { kind: 'numbers' }
   | { kind: 'podium-completed'; podium: CompetitionPodium }
@@ -95,8 +95,11 @@ function buildSlides(data: BilanOutput, me: PersonalBilan | null): Slide[] {
   }
   if (data.kingOfYear.length > 0) ch3.push({ kind: 'king' });
 
-  const chapters: ReadonlyArray<{ id: ChapterId; title: string; emoji: string; competitions?: ReadonlyArray<CompetitionRef>; slides: Slide[] }> = [
-    { id: 'competitions', title: 'Les compétitions', emoji: '🏟️', competitions: data.competitions, slides: ch1 },
+  // Chapter separators are intentionally minimal: emoji + title only.
+  // Nothing else (no logos, no subtitle) so all three slides share the
+  // same vertical rhythm.
+  const chapters: ReadonlyArray<{ id: ChapterId; title: string; emoji: string; slides: Slide[] }> = [
+    { id: 'competitions', title: 'Les compétitions', emoji: '🏟️', slides: ch1 },
     { id: 'numbers',      title: 'Les chiffres',     emoji: '⚽', slides: ch2 },
     { id: 'ceremony',     title: 'La cérémonie des trophées', emoji: '🏆', slides: ch3 },
   ];
@@ -104,7 +107,7 @@ function buildSlides(data: BilanOutput, me: PersonalBilan | null): Slide[] {
   for (const c of chapters) {
     if (c.slides.length === 0) continue;
     num += 1;
-    s.push({ kind: 'chapter', id: c.id, number: num, title: c.title, emoji: c.emoji, competitions: c.competitions });
+    s.push({ kind: 'chapter', id: c.id, number: num, title: c.title, emoji: c.emoji });
     s.push(...c.slides);
   }
 
@@ -496,57 +499,26 @@ function SectionTitle({ children, accent = 'green', delay = '0s' }: { children: 
 }
 
 /**
- * Shared chapter separator used before each chapter: emoji on top, a
- * hero-sized title under it, and (on chapter 1) the competition logos.
- * No kicker — the title does the whole job.
+ * Minimal chapter separator: emoji on top, title under it. Same vertical
+ * rhythm for all three chapters, nothing else — no kicker, no subtitle,
+ * no logos. text-wrap: balance keeps the ceremony title's two lines
+ * roughly equal; the shorter titles still fit on one line at 390px.
  */
-function ChapterSlide({
-  title,
-  emoji,
-  competitions,
-}: {
-  title: string;
-  emoji: string;
-  competitions?: ReadonlyArray<CompetitionRef>;
-}) {
+function ChapterSlide({ title, emoji }: { title: string; emoji: string }) {
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
       <div
-        className="text-7xl sm:text-8xl"
+        className="text-[80px] leading-none"
         style={{ animation: entrance(POP_IN, '0.2s') }}
       >
         {emoji}
       </div>
       <div
-        className="font-extrabold text-[clamp(44px,13vw,64px)] leading-[1.05] mt-5 max-w-[14ch] break-words"
-        style={{ animation: entrance(FADE_UP, '0.55s') }}
+        className="font-extrabold text-[clamp(36px,10vw,46px)] leading-[1.1] mt-5 max-w-[18ch]"
+        style={{ animation: entrance(FADE_UP, '0.55s'), textWrap: 'balance' }}
       >
         {title}
       </div>
-      {competitions && competitions.length > 0 && (
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-2 max-w-sm">
-          {competitions.map((c, i) => (
-            c.logo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                key={c.id}
-                src={c.logo}
-                alt=""
-                className="w-8 h-8 object-contain bg-white rounded p-[2px]"
-                style={{ animation: entrance(POP_IN, `${0.9 + i * 0.1}s`) }}
-              />
-            ) : (
-              <div
-                key={c.id}
-                className="w-8 h-8 bg-white/10 rounded grid place-items-center text-xs"
-                style={{ animation: entrance(POP_IN, `${0.9 + i * 0.1}s`) }}
-              >
-                🏆
-              </div>
-            )
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -981,13 +953,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
       );
     }
     case 'chapter':
-      return (
-        <ChapterSlide
-          title={slide.title}
-          emoji={slide.emoji}
-          competitions={slide.competitions}
-        />
-      );
+      return <ChapterSlide title={slide.title} emoji={slide.emoji} />;
     case 'award':
       return (
         <AwardSlide
