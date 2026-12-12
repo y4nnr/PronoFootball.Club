@@ -981,7 +981,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
       return (
         <ScoreRankingSlide
           title="Le score final le plus fréquent"
-          subtitle={<><b><CountInt to={top.count} dur={1.0} delayMs={700} /></b> matchs sur <CountInt to={data.numbers.matches} dur={1.0} delayMs={700} /> ont fini sur ce score</>}
+          subtitle={<><b><CountInt to={top.count} dur={1.0} delayMs={700} /></b> matchs sur <CountInt to={data.numbers.footballMatches} dur={1.0} delayMs={700} /> ont fini sur ce score</>}
           heroLabel={top.label}
           heroAccent="gold"
           runners={rest.slice(0, 3)}

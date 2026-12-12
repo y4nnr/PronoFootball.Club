@@ -87,7 +87,8 @@ export interface CompetitionRef {
 }
 
 export interface YearNumbers {
-  matches: number;
+  matches: number;        // all sports
+  footballMatches: number; // football only — denominator for score-finals
   bets: number;
   points: number;
   toopils: number;
@@ -316,7 +317,11 @@ function standingsFor(
     const s = stats.get(b.userId);
     if (!s) continue;
     s.totalPoints += b.points;
-    if (b.points === 3) s.exactScores += 1;
+    // Exact must be derived from the score, not from b.points — the
+    // final-winner +5 bonus (lib/award-final-winner-points.ts) inflates
+    // points on the trophy game and would otherwise count a wrong-score
+    // bet as "exact" (or miss an exact that already carries the bonus).
+    if (b.score1 === g.homeScore && b.score2 === g.awayScore) s.exactScores += 1;
     s.totalScoreDifference +=
       Math.abs(b.score1 - g.homeScore) + Math.abs(b.score2 - g.awayScore);
     betCount.set(b.userId, (betCount.get(b.userId) ?? 0) + 1);
@@ -393,9 +398,14 @@ export function computeBilan(input: BilanInput): BilanOutput {
   // "un toopil = un score exact [football]".
   const numbers: YearNumbers = {
     matches: yearGames.length,
+    footballMatches: yearFootballGames.length,
     bets: yearBets.length,
     points: yearBets.reduce((s, b) => s + b.points, 0),
-    toopils: footballBets.filter(b => b.points >= 3).length,
+    // Score-based (final-winner +5 bonus doesn't make a bet "exact").
+    toopils: footballBets.filter(b => {
+      const g = gameById.get(b.gameId);
+      return !!g && b.score1 === g.homeScore && b.score2 === g.awayScore;
+    }).length,
   };
 
   // -------- Competitions list (chronological; includes rugby) ------------
@@ -467,12 +477,22 @@ export function computeBilan(input: BilanInput): BilanOutput {
     };
   }
 
+  // Score-based helpers: don't trust b.points for correctness because the
+  // final-winner +5 bonus (lib/award-final-winner-points.ts) inflates
+  // points on the trophy game. Exact = score matches; rightResult = same
+  // outcome sign (W/D/L). Point totals still use b.points.
+  const isExact = (b: BilanInputBet, g: BilanInputGame) =>
+    b.score1 === g.homeScore && b.score2 === g.awayScore;
+  const isRightResult = (b: BilanInputBet, g: BilanInputGame) =>
+    Math.sign(b.score1 - b.score2) === Math.sign(g.homeScore - g.awayScore);
+
   // -------- Roi de l'année (football only, year scope) -------------------
   const pointsByUser = new Map<string, { points: number; toopils: number }>();
   for (const b of footballBets) {
+    const g = gameById.get(b.gameId);
     const s = pointsByUser.get(b.userId) ?? { points: 0, toopils: 0 };
     s.points += b.points;
-    if (b.points >= 3) s.toopils += 1;
+    if (g && isExact(b, g)) s.toopils += 1;
     pointsByUser.set(b.userId, s);
   }
   const rawKings = Array.from(pointsByUser.entries()).map(([userId, s]) => ({
@@ -498,11 +518,20 @@ export function computeBilan(input: BilanInput): BilanOutput {
     gamesCount: number;    // bets placed that day (= games bet on)
     exactScores: number;
   };
+  // Day bucketing in Europe/Paris, not UTC. A kickoff at 23:00 UTC is
+  // 00:00/01:00 Paris, so UTC bucketing splits a Paris matchday in two —
+  // the World Cup 22:00-23:59 UTC kickoffs were spread across two days
+  // under the old scheme.
+  const parisDayKey = (d: Date) =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Paris',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(d);
   const dayAggs = new Map<string, DayAgg>();
   for (const b of footballBets) {
     const g = gameById.get(b.gameId);
     if (!g) continue;
-    const dk = dayKey(g.date);
+    const dk = parisDayKey(g.date);
     const key = `${b.userId}|${g.competitionId}|${dk}`;
     let agg = dayAggs.get(key);
     if (!agg) {
@@ -518,7 +547,7 @@ export function computeBilan(input: BilanInput): BilanOutput {
     }
     agg.points += b.points;
     agg.gamesCount += 1;
-    if (b.points >= 3) agg.exactScores += 1;
+    if (isExact(b, g)) agg.exactScores += 1;
   }
   const dayAggList = Array.from(dayAggs.values());
 
@@ -529,7 +558,9 @@ export function computeBilan(input: BilanInput): BilanOutput {
   // matching La meilleure journée's template.
   const mostPointsInADay: BigDay[] = topNWithTies(
     dayAggList.map(a => ({ ...a, _key: a.points })),
-    (a, b) => b.points - a.points || b.gamesCount - a.gamesCount,
+    // Points desc, then fewer matchs wins (= better average, which is a
+    // more impressive day), then older date to stay deterministic.
+    (a, b) => b.points - a.points || a.gamesCount - b.gamesCount || a.dateKey.localeCompare(b.dateKey),
     4,
   ).map(a => ({
     ...userRef(userById.get(a.userId), a.userId),
@@ -546,8 +577,10 @@ export function computeBilan(input: BilanInput): BilanOutput {
     .map(a => ({ ...a, _key: a.points / a.gamesCount, average: a.points / a.gamesCount }));
   const bestDayAverage: BestDayAverage[] = topNWithTies(
     dayAvgPool,
-    (a, b) => b.average - a.average || b.points - a.points,
-    3,
+    // Average desc, then more points (= more matches at the same average),
+    // then older date to stay deterministic.
+    (a, b) => b.average - a.average || b.points - a.points || a.dateKey.localeCompare(b.dateKey),
+    4,
   ).map(a => ({
     ...userRef(userById.get(a.userId), a.userId),
     date: a.dateKey,
@@ -570,18 +603,21 @@ export function computeBilan(input: BilanInput): BilanOutput {
     awayTeamLogo: g.awayTeamLogo,
     homeScore: g.homeScore,
     awayScore: g.awayScore,
-    date: dayKey(g.date),
+    date: parisDayKey(g.date),
     competitionName: compById.get(g.competitionId)?.name ?? 'Compétition',
   }));
 
-  // -------- 36 games where nobody got the result -------------------------
-  // "Got the result" = at least one point on the bet (so an exact score counts too).
-  // A game with zero bets does NOT count — nobody could have been right.
+  // -------- Games where nobody got the result ---------------------------
+  // Score-based: right result = same outcome sign as the final score. Any
+  // exact score is also a right result by definition. A game with zero bets
+  // does NOT count — nobody could have been right. The old `b.points === 0`
+  // check missed the trophy game, which carries a +5 final-winner bonus
+  // on EVERY bet even when the bet is wrong.
   const nobodyRightGames: FestivalGame[] = [];
   for (const g of yearFootballGames) {
     const list = betsByGame.get(g.id);
     if (!list || list.length === 0) continue;
-    if (list.every(b => b.points === 0)) {
+    if (list.every(b => !isRightResult(b, g))) {
       nobodyRightGames.push({
         homeTeamName: g.homeTeamName,
         homeTeamLogo: g.homeTeamLogo,
@@ -661,10 +697,13 @@ export function computeBilan(input: BilanInput): BilanOutput {
   }
   for (const u of users) {
     const s = pointsByUser.get(u.id) ?? { points: 0, toopils: 0 };
-    // Best day for this user (football, year): highest daily points.
+    // Best day for this user (football, year): highest daily points, with
+    // the same tie-break as the public award (fewer matchs wins = better
+    // average, then older date). Keeps the personal slide consistent with
+    // the "Le plus de points en une journée" ranking.
     const bestDay = dayAggList
       .filter(a => a.userId === u.id)
-      .sort((a, b) => b.points - a.points || b.gamesCount - a.gamesCount)[0];
+      .sort((a, b) => b.points - a.points || a.gamesCount - b.gamesCount || a.dateKey.localeCompare(b.dateKey))[0];
     const awardsWon: string[] = [];
     const awardNominations: string[] = [];
     for (const aw of awards) {
@@ -738,8 +777,8 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     goalsSum: number;           // sum of (score1+score2)
     betCount: number;
     pointsSum: number;
-    correctResults: number;     // points >= 1
-    toopils: number;            // points >= 3
+    correctResults: number;     // score matches outcome sign
+    toopils: number;            // score matches exactly
     maxGoalsBet: { tot: number; label: string; diff: number; gameId: string } | null;
     submittedBeforeGame: number;    // bets with createdAt < game.date
     lastHourBets: number;           // bets < 1h before kickoff
@@ -766,12 +805,15 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     u.goalsSum += tot;
     u.betCount += 1;
     u.pointsSum += b.points;
-    if (b.points >= 1) u.correctResults += 1;
-    if (b.points >= 3) u.toopils += 1;
-    // Prono-fou candidate: only winning bets count (b.points >= 1 = right
-    // outcome or toopil). A high-scoring bet that lost is not a "prono fou",
-    // it's just a guess.
-    if (b.points >= 1 &&
+    // Score-based: don't trust b.points because the final-winner +5 bonus
+    // inflates the trophy game's bets.
+    const right = Math.sign(b.score1 - b.score2) === Math.sign(g.homeScore - g.awayScore);
+    const exact = b.score1 === g.homeScore && b.score2 === g.awayScore;
+    if (right) u.correctResults += 1;
+    if (exact) u.toopils += 1;
+    // Prono-fou candidate: only winning bets count. A high-scoring bet that
+    // lost is not a "prono fou", it's just a guess.
+    if (right &&
         (!u.maxGoalsBet || tot > u.maxGoalsBet.tot ||
          (tot === u.maxGoalsBet.tot && Math.abs(b.score1 - b.score2) > u.maxGoalsBet.diff))) {
       u.maxGoalsBet = { tot, label: `${b.score1}-${b.score2}`, diff: Math.abs(b.score1 - b.score2), gameId: b.gameId };
@@ -927,7 +969,10 @@ function computeAwards(ctx: AwardsCtx): Award[] {
   // Short "52 h avant" for the count-up frame (so formatCountSample's leading
   // number parses cleanly); long "2 j 4 h avant" for the final hero view
   // when the median is ≥ 24 h, via valueLong.
-  const prevoyant = topNWithTiesSimple(prevoyantPool, p => p.h, 'desc', 4)
+  // Rank on the displayed rounded hours (not the raw median) so two players
+  // whose medians round to the same hour share a rank visibly — no "52 h"
+  // vs "52 h" split into distinct 1st and 2nd places.
+  const prevoyant = topNWithTiesSimple(prevoyantPool, p => Math.round(p.h), 'desc', 4)
     .map(p => {
       const hours = Math.round(p.h);
       const base = asNom(p.userId, `${hours} h avant`, hours, p.rank);
@@ -1007,17 +1052,24 @@ function computeAwards(ctx: AwardsCtx): Award[] {
   const chasseur = topNWithTiesSimple(chasseurPool, p => p.n, 'desc', 4)
     .map(p => asNom(p.userId, `${p.n} surprises`, p.n, p.rank));
 
-  // --- 9. Régulier — % of bets with points >= 1 --------------------------
+  // --- 9. Régulier — % of bets whose outcome sign matched the final -------
+  // Rank on the exact percentage (not the rounded display value) so two
+  // players separated by 0.4 % don't appear tied just because both round to
+  // the same integer. Display stays rounded for readability.
   const regulierPool = perUser.map(u => ({
     userId: u.userId, pct: (100 * u.correctResults) / u.betCount,
   }));
-  const regulier = topNWithTiesSimple(regulierPool, p => Math.round(p.pct), 'desc', 4)
+  const regulier = topNWithTiesSimple(regulierPool, p => p.pct, 'desc', 4)
     .map(p => asNom(p.userId, `${Math.round(p.pct)} %`, Math.round(p.pct), p.rank));
 
   // --- 10. Sniper — lone toopils -----------------------------------------
+  // Score-based exact check, so the trophy game's +5 bonus bets don't
+  // register as toopils.
   const sniperByUser = new Map<string, number>();
-  for (const [, gBets] of Array.from(betsByGame.entries())) {
-    const exacts = gBets.filter(b => b.points >= 3);
+  for (const [gid, gBets] of Array.from(betsByGame.entries())) {
+    const g = gameById.get(gid);
+    if (!g) continue;
+    const exacts = gBets.filter(b => b.score1 === g.homeScore && b.score2 === g.awayScore);
     if (exacts.length !== 1) continue;
     const b = exacts[0];
     sniperByUser.set(b.userId, (sniperByUser.get(b.userId) ?? 0) + 1);

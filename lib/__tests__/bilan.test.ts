@@ -78,7 +78,7 @@ describe('computeBilan — year numbers', () => {
       ],
     });
     const out = computeBilan(inp);
-    expect(out.numbers).toEqual({ matches: 3, bets: 4, points: 7, toopils: 1 });
+    expect(out.numbers).toEqual({ matches: 3, footballMatches: 2, bets: 4, points: 7, toopils: 1 });
   });
 
   it('only counts games in the year for numbers; podiums still use the whole competition', () => {
@@ -96,7 +96,7 @@ describe('computeBilan — year numbers', () => {
       competitionUsers: [cu('cf', 'u1')],
     });
     const out = computeBilan(inp);
-    expect(out.numbers).toEqual({ matches: 1, bets: 1, points: 1, toopils: 0 });
+    expect(out.numbers).toEqual({ matches: 1, footballMatches: 1, bets: 1, points: 1, toopils: 0 });
     // Podium pulls both games → 4 points for u1.
     const podium = out.podiums.find(p => p.competition.id === 'cf')!;
     expect(podium.entries[0]).toMatchObject({ userName: 'A', points: 4, exactScores: 1, position: 1 });
@@ -385,18 +385,19 @@ describe('computeBilan — awards', () => {
   });
 
   it('Prono le plus fou ranks winning bets by (total goals desc, diff desc) — unique winner', () => {
-    // Only bets with points >= 1 (right outcome or toopil) count as candidate
-    // "fou" bets — a wild bet that lost isn't a crazy prediction, it's just
-    // wrong. Each bet here is tagged with points=1 so it qualifies.
+    // Only bets whose outcome matches the final (right result) count — a
+    // wild bet that lost isn't a crazy prediction, it's just wrong. Each
+    // game below is a home win, and each bet picks the home team to win so
+    // every nominee qualifies on score alone (the b.points column is ignored).
     const inp = makeInput({
       users: [u('u1', 'A'), u('u2', 'B'), u('u3', 'C'), u('u4', 'D'), u('u5', 'E')],
       competitions: [c('cf', 'CL', '2026-01-01', '2026-06-01', 'COMPLETED')],
       games: [
-        g('g1', 'cf', '2026-01-10', 0, 0),
-        g('g2', 'cf', '2026-01-11', 0, 0),
-        g('g3', 'cf', '2026-01-12', 0, 0),
-        g('g4', 'cf', '2026-01-13', 0, 0),
-        g('g5', 'cf', '2026-01-14', 0, 0),
+        g('g1', 'cf', '2026-01-10', 1, 0),
+        g('g2', 'cf', '2026-01-11', 1, 0),
+        g('g3', 'cf', '2026-01-12', 1, 0),
+        g('g4', 'cf', '2026-01-13', 1, 0),
+        g('g5', 'cf', '2026-01-14', 1, 0),
       ],
       bets: [
         b('u1', 'g1', 1, 4, 3), // 7 goals, diff 1
