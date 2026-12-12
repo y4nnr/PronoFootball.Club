@@ -499,6 +499,47 @@ function SectionTitle({ children, accent = 'green', delay = '0s' }: { children: 
 }
 
 /**
+ * Shared chapter-2 wrapper: pins the SectionTitle at a fixed Y offset
+ * (`pt-10`, ~40 px below the status bar) so every content slide has its
+ * title at the SAME position regardless of how tall the body is. Anything
+ * below the title stays in normal flow; children decide their own spacing.
+ */
+function ChapterContent({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="h-full flex flex-col items-center text-center px-6 pt-10 pb-6">
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Shared header for every chapter-2 content slide: SectionTitle + optional
+ * one-line subtitle in TEXT_SECONDARY. Used instead of hand-rolling the
+ * title block on each slide so the title size, colour, offset and the
+ * subtitle styling stay locked together.
+ */
+function SlideHeader({ title, subtitle, accent = 'green', subtitleDelay = '0.6s' }: {
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  accent?: 'green' | 'gold';
+  subtitleDelay?: string;
+}) {
+  return (
+    <>
+      <SectionTitle accent={accent}>{title}</SectionTitle>
+      {subtitle && (
+        <div
+          className={`mt-1 ${TEXT_SECONDARY}`}
+          style={{ animation: entrance(FADE_UP, subtitleDelay) }}
+        >
+          {subtitle}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
  * Minimal chapter separator: emoji on top, title under it. Same vertical
  * rhythm for all three chapters, nothing else — no kicker, no subtitle,
  * no logos. text-wrap: balance keeps the ceremony title's two lines
@@ -790,16 +831,15 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
       );
     case 'numbers':
       return (
-        <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <SectionTitle>L'année en chiffres</SectionTitle>
-          <div className="grid grid-cols-2 gap-3 w-full max-w-sm mt-5">
+        <ChapterContent>
+          <SlideHeader title="L'année en chiffres" subtitle="un toopil = un score exact" />
+          <div className="grid grid-cols-2 gap-3 w-full max-w-sm mt-6">
             <Stat n={data.numbers.matches}  label="matchs"  delayMs={400} />
             <Stat n={data.numbers.bets}     label="pronos"  delayMs={550} />
             <Stat n={data.numbers.points}   label="points"  delayMs={700} />
             <Stat n={data.numbers.toopils}  label="toopils" delayMs={850} gold />
           </div>
-          <div className={`mt-6 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, '1.1s') }}>(un toopil = un score exact)</div>
-        </div>
+        </ChapterContent>
       );
     case 'podium-completed':
     case 'podium-inprogress':
@@ -887,12 +927,9 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
     }
     case 'festival': {
       return (
-        <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <SectionTitle>Le festival de buts</SectionTitle>
-          <div className="text-xl sm:text-2xl font-extrabold mt-2 mb-4" style={{ animation: entrance(FADE_UP, '0.2s') }}>
-            Les matchs les plus prolifiques de {year}
-          </div>
-          <div className="flex flex-col gap-3 w-full max-w-sm">
+        <ChapterContent>
+          <SlideHeader title="Le festival de buts" subtitle={`les matchs les plus prolifiques de ${year}`} />
+          <div className="flex flex-col gap-3 w-full max-w-sm mt-5">
             {data.festival.map((m, i) => {
               const cardDelayMs = 450 + i * 250;
               const total = m.homeScore + m.awayScore;
@@ -921,7 +958,7 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
               );
             })}
           </div>
-        </div>
+        </ChapterContent>
       );
     }
     case 'nobody-right':
@@ -1273,12 +1310,45 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
   );
 
   if (animDone) {
+    const isCoWinners = winners.length > 1;
     return (
       <div className="h-full flex flex-col items-center text-center px-5 pt-6">
         {header}
         <div className="mt-5 flex-1 w-full max-w-sm">
           <div className="flex flex-col items-center justify-center h-full gap-3 animate-[fadeInUp_0.4s_both]">
-            {winners.map(n => (
+            {isCoWinners ? (
+              // Condensed co-winner layout: small avatars side by side so all
+              // of them fit on 360×740 without clipping. One shared trophy
+              // above the row. Competition list (if any) stacks compactly
+              // under each winner.
+              <div className="flex flex-col items-center w-full">
+                <div className="text-2xl mb-2">🏆</div>
+                <div className="flex items-start justify-center gap-3 w-full">
+                  {winners.map(n => (
+                    <div key={n.userId} className="flex flex-col items-center flex-1 min-w-0">
+                      <Avatar name={n.userName} url={n.profilePictureUrl} size={64} glow />
+                      <div className="mt-2 font-black text-base leading-tight truncate w-full">{n.userName}</div>
+                      <div className="mt-0.5 text-sm font-extrabold text-[#34d399]">{n.valueLong ?? n.value}</div>
+                      {n.competitionList && n.competitionList.length > 0 && (
+                        <div className={`mt-1.5 ${TEXT_SECONDARY} flex flex-col items-center gap-0.5 text-[12px]`}>
+                          {n.competitionList.map(c => (
+                            <div key={c.id} className="flex items-center justify-center gap-1 max-w-full">
+                              {c.logo ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={c.logo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] shrink-0" />
+                              ) : (
+                                <span className="w-4 h-4 grid place-items-center text-[10px] shrink-0" aria-hidden>🏆</span>
+                              )}
+                              <span className="leading-tight">{shortCompetitionName(c.name)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : winners.map(n => (
               <div key={n.userId} className="flex flex-col items-center w-full">
                 <div className="text-2xl mb-1">🏆</div>
                 <Avatar
@@ -1491,6 +1561,14 @@ function NobodyRightSlide({ data }: { data: BilanOutput }) {
       {chips.map((m, i) => (
         <FlyChip key={i} match={m} trajectory={trajectories[i]} />
       ))}
+      {/* Shared chapter-2 header pinned at the same Y as the other slides.
+          Sits above the flying chips with its own backdrop so it stays
+          legible when chips pass under it. */}
+      <div className="absolute top-0 left-0 right-0 pt-10 px-6 text-center pointer-events-none">
+        <div className="relative inline-block px-4 py-1 rounded-xl bg-[#0d0f0e]/70 shadow-[0_0_30px_20px_rgba(13,15,14,0.7)]">
+          <SlideHeader title="Personne n'a trouvé" />
+        </div>
+      </div>
       <div className="absolute inset-0 grid place-items-center pointer-events-none">
         <div className="bg-[#0d0f0e] rounded-3xl px-6 py-6 text-center shadow-[0_0_80px_40px_rgba(13,15,14,0.85)] max-w-[85%]" style={{ animation: entrance(POP_IN, '0.1s') }}>
           <div className="font-black text-7xl sm:text-8xl text-[#F5C542] leading-none">
@@ -1599,13 +1677,8 @@ function DayStatSlide<R extends { userId: string; userName: string; profilePictu
   const RUNNERS_STEP_MS = 180;
 
   return (
-    <div className="h-full flex flex-col justify-center text-center px-6 pb-6">
-      <SectionTitle>{title}</SectionTitle>
-      {subtitle && (
-        <div className={`mt-1 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, DELAY_SUBTITLE) }}>
-          {subtitle}
-        </div>
-      )}
+    <ChapterContent>
+      <SlideHeader title={title} subtitle={subtitle} subtitleDelay={DELAY_SUBTITLE} />
 
       <div className="mt-4 flex flex-col items-center">
         <div style={{ animation: entrance(POP_IN, DELAY_AVATAR) }}>
@@ -1667,7 +1740,7 @@ function DayStatSlide<R extends { userId: string; userName: string; profilePictu
           ))}
         </div>
       )}
-    </div>
+    </ChapterContent>
   );
 }
 
@@ -1696,11 +1769,8 @@ function ScoreRankingSlide({
   const RUNNERS_BASE_MS = 1300;
   const RUNNERS_STEP_MS = 180;
   return (
-    <div className="h-full flex flex-col justify-center text-center px-6 pb-6">
-      <SectionTitle accent={heroAccent}>{title}</SectionTitle>
-      <div className={`mt-1 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, '0.6s') }}>
-        {subtitle}
-      </div>
+    <ChapterContent>
+      <SlideHeader title={title} subtitle={subtitle} accent={heroAccent} />
       <div className="mt-4 flex flex-col items-center">
         <div
           className={`font-black leading-none ${heroColor} text-[72px] sm:text-[88px]`}
@@ -1726,7 +1796,7 @@ function ScoreRankingSlide({
           ))}
         </div>
       )}
-    </div>
+    </ChapterContent>
   );
 }
 
