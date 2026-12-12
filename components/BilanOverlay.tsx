@@ -1284,7 +1284,7 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
                 <Avatar
                   name={n.userName}
                   url={n.profilePictureUrl}
-                  size={n.match ? 110 : 140}
+                  size={n.match ? 96 : 110}
                   glow
                 />
                 <div className="mt-3 font-black text-2xl sm:text-3xl">{n.userName}</div>
@@ -1321,8 +1321,22 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
               </div>
             ))}
             {losers.length > 0 && (
-              <div className={`mt-2 ${TEXT_SECONDARY}`}>
-                Nommés : {losers.map(n => n.userName).join(' · ')}
+              // Runner rows — same look as the chapter-2 rankings so the
+              // losing nominees' ranks and values stay legible instead of
+              // compressed into one "Nommés : …" line. Short values only
+              // (the shared `value` string is already short; competition
+              // chains live on the winner hero as logo lines).
+              <div className="mt-4 w-full divide-y divide-white/10 animate-[fadeInUp_0.5s_0.2s_both]">
+                {losers.map((r) => (
+                  <div key={r.userId} className="flex items-center gap-3 h-[44px]">
+                    <div className="w-5 text-[13px] text-white/60 text-right">{r.rank}</div>
+                    <Avatar name={r.userName} url={r.profilePictureUrl} size={28} />
+                    <div className="flex-1 text-left min-w-0 leading-snug truncate">
+                      <span className="font-extrabold text-[15px]">{r.userName}</span>
+                    </div>
+                    <div className="font-extrabold text-[15px] text-[#34d399]">{r.value}</div>
+                  </div>
+                ))}
               </div>
             )}
           </div>
