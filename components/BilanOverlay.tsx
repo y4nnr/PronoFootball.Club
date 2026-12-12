@@ -1317,10 +1317,32 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
                 {n.match ? (
                   <PronoFouHero match={n.match} />
                 ) : (
-                  // valueLong takes over on the hero only (Le Prévoyant uses it
-                  // to switch "52 h avant" → "2 j 4 h avant"); grid + count-up
-                  // keep the shorter `value` so the counter can parse it.
-                  <div className="mt-1 text-lg font-extrabold text-[#34d399]">{n.valueLong ?? n.value}</div>
+                  <>
+                    {/* valueLong takes over on the hero only (Le Prévoyant uses
+                        it to switch "52 h avant" → "2 j 4 h avant"); grid +
+                        count-up keep the shorter `value` so the counter can
+                        parse it. */}
+                    <div className="mt-1 text-lg font-extrabold text-[#34d399]">{n.valueLong ?? n.value}</div>
+                    {n.competitionList && n.competitionList.length > 0 && (
+                      // Éternel Dauphin / Abonné au podium: one line per
+                      // competition with its logo and short name, so long
+                      // chains ("LdC 25/26 et LdC 26/27 et Mondial 2026") no
+                      // longer wrap and overlap the name.
+                      <div className={`mt-2 ${TEXT_SECONDARY} flex flex-col items-center gap-1`}>
+                        {n.competitionList.map(c => (
+                          <div key={c.id} className="flex items-center justify-center gap-1.5">
+                            {c.logo ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={c.logo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
+                            ) : (
+                              <span className="w-5 h-5 grid place-items-center text-xs" aria-hidden>🏆</span>
+                            )}
+                            <span>{shortCompetitionName(c.name)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             ))}

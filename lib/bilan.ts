@@ -162,6 +162,11 @@ export interface AwardNominee extends PersonRef {
    *  so the UI can render the actual game the bet was on (and the final
    *  score) under the winner. Undefined on every other award. */
   match?: AwardMatchContext;
+  /** Award-specific competition list, rendered as [logo] shortName lines on
+   *  the winner hero only. Currently populated for the position awards
+   *  ('dauphin' and 'podium' = 2nd and 3rd places on the year), where a
+   *  flat concatenated string wrapped messily on narrow screens. */
+  competitionList?: CompetitionRef[];
 }
 
 export interface AwardMatchContext {
@@ -761,8 +766,12 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     u.pointsSum += b.points;
     if (b.points >= 1) u.correctResults += 1;
     if (b.points >= 3) u.toopils += 1;
-    if (!u.maxGoalsBet || tot > u.maxGoalsBet.tot ||
-        (tot === u.maxGoalsBet.tot && Math.abs(b.score1 - b.score2) > u.maxGoalsBet.diff)) {
+    // Prono-fou candidate: only winning bets count (b.points >= 1 = right
+    // outcome or toopil). A high-scoring bet that lost is not a "prono fou",
+    // it's just a guess.
+    if (b.points >= 1 &&
+        (!u.maxGoalsBet || tot > u.maxGoalsBet.tot ||
+         (tot === u.maxGoalsBet.tot && Math.abs(b.score1 - b.score2) > u.maxGoalsBet.diff))) {
       u.maxGoalsBet = { tot, label: `${b.score1}-${b.score2}`, diff: Math.abs(b.score1 - b.score2), gameId: b.gameId };
     }
     if (b.createdAt < g.date) {
@@ -1020,33 +1029,41 @@ function computeAwards(ctx: AwardsCtx): Award[] {
   const roi = topNWithTiesSimple(roiPool, p => p.n, 'desc', 4)
     .map(p => asNom(p.userId, `${p.n} toopils`, p.n, p.rank));
 
-  // --- 12. Abonné au podium — 3rd places in year (completed + in-progress)
-  // --- 13. Éternel Dauphin — 2nd places in year --------------------------
-  // Counted off podium entries (ties share position → multiple people can be 3rd).
+  // --- 12. Abonné au podium — 3rd places on COMPLETED comps --------------
+  // --- 13. Éternel Dauphin — 2nd places on COMPLETED comps ---------------
+  // Counted off podium entries (ties share position → multiple people can be
+  // 3rd). The in-progress podium is excluded on purpose: a current standing
+  // isn't a final place, so a user sitting 2nd in an unfinished competition
+  // doesn't earn "Éternel Dauphin" credit for it yet.
   const buildPositionAward = (targetPos: number) => {
-    type Hit = { competition: string; };
-    const hits = new Map<string, Hit[]>();
-    const pushFromPodium = (pod: CompetitionPodium | null) => {
-      if (!pod) return;
+    const hits = new Map<string, CompetitionRef[]>();
+    for (const pod of podiums) {
       for (const e of pod.entries) {
         if (e.position !== targetPos) continue;
         const list = hits.get(e.userId) ?? [];
-        list.push({ competition: pod.competition.name });
+        list.push(pod.competition);
         hits.set(e.userId, list);
       }
-    };
-    for (const pod of podiums) pushFromPodium(pod);
-    pushFromPodium(inProgressPodium);
+    }
     const pool = Array.from(hits.entries()).map(([uid, list]) => ({ userId: uid, n: list.length, list }));
     const ordinal = targetPos === 2 ? '2ᵉ' : '3ᵉ';
     return topNWithTiesSimple(pool, p => p.n, 'desc', 4).map(p => {
-      const times = p.n === 1 ? `1× ${ordinal}` : `${p.n}× ${ordinal}`;
-      const comps = p.list.map(h => h.competition).join(' et ');
-      return asNom(p.userId, `${times} · ${comps}`, p.n, p.rank);
+      const fois = `${p.n} fois`;
+      // `value` drives the pre-reveal grid and the shared count-up — keep it
+      // short so it fits in the grid cell without wrapping over the name.
+      // `valueLong` is what the winner hero shows (with the ordinal).
+      const nom = asNom(p.userId, fois, p.n, p.rank);
+      nom.valueLong = `${fois} ${ordinal}`;
+      nom.competitionList = p.list;
+      return nom;
     });
   };
   const podium3 = buildPositionAward(3);
   const dauphin = buildPositionAward(2);
+  // Preserve ties at rank 1 as co-winners (default stays 1 when there's no
+  // tie). AwardSlide uses award.winners to decide how many hero cells to
+  // render.
+  const rank1Count = (nominees: AwardNominee[]) => nominees.filter(n => n.rank === 1).length || 1;
 
   // Build the 13 awards in the order the brief lists.
   const awards: Award[] = [
@@ -1069,7 +1086,7 @@ function computeAwards(ctx: AwardsCtx): Award[] {
       description: 'Le moins de buts pronostiqués par match',
       winners: 1, nominees: betonneur },
     { id: 'prono-fou', emoji: '🤪', title: 'Le Prono le plus fou',
-      description: 'Le plus de buts dans un seul prono',
+      description: 'Le prono gagnant avec le plus de buts',
       winners: 1, nominees: pronoFou },
     { id: 'dernier-moment', emoji: '⏰', title: 'Le Dernier Moment',
       description: "Pronos placés moins d'1 h avant le coup d'envoi",
@@ -1085,10 +1102,10 @@ function computeAwards(ctx: AwardsCtx): Award[] {
       winners: 1, nominees: fidele },
     { id: 'dauphin', emoji: '🥈', title: "L'Éternel Dauphin",
       description: 'Deuxièmes places sur l\'année',
-      winners: 1, nominees: dauphin },
+      winners: rank1Count(dauphin), nominees: dauphin },
     { id: 'podium', emoji: '🥉', title: "L'Abonné au podium",
       description: 'Troisièmes places sur l\'année',
-      winners: 1, nominees: podium3 },
+      winners: rank1Count(podium3), nominees: podium3 },
   ];
   return awards;
 }
