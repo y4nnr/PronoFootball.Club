@@ -298,10 +298,10 @@ describe('computeBilan — top score / top prono', () => {
       ],
     });
     const out = computeBilan(inp);
-    expect(out.topBetScore.label).toBe('2-1');
-    expect(out.topBetScore.count).toBe(2);
-    expect(out.topActualScore.label).toBe('1-1');
-    expect(out.topActualScore.count).toBe(2);
+    expect(out.topBetScores[0].label).toBe('2-1');
+    expect(out.topBetScores[0].count).toBe(2);
+    expect(out.topActualScores[0].label).toBe('1-1');
+    expect(out.topActualScores[0].count).toBe(2);
   });
 });
 
@@ -384,7 +384,10 @@ describe('computeBilan — awards', () => {
     expect(chasseur.nominees).toEqual([]); // all three predicted H, nobody D
   });
 
-  it('Prono le plus fou ranks by (total goals desc, diff desc) — unique winner', () => {
+  it('Prono le plus fou ranks winning bets by (total goals desc, diff desc) — unique winner', () => {
+    // Only bets with points >= 1 (right outcome or toopil) count as candidate
+    // "fou" bets — a wild bet that lost isn't a crazy prediction, it's just
+    // wrong. Each bet here is tagged with points=1 so it qualifies.
     const inp = makeInput({
       users: [u('u1', 'A'), u('u2', 'B'), u('u3', 'C'), u('u4', 'D'), u('u5', 'E')],
       competitions: [c('cf', 'CL', '2026-01-01', '2026-06-01', 'COMPLETED')],
@@ -396,11 +399,11 @@ describe('computeBilan — awards', () => {
         g('g5', 'cf', '2026-01-14', 0, 0),
       ],
       bets: [
-        b('u1', 'g1', 0, 4, 3), // 7 goals, diff 1
-        b('u2', 'g2', 0, 6, 1), // 7 goals, diff 5
-        b('u3', 'g3', 0, 7, 0), // 7 goals, diff 7
-        b('u4', 'g4', 0, 6, 0), // 6 goals, diff 6
-        b('u5', 'g5', 0, 5, 1), // 6 goals, diff 4
+        b('u1', 'g1', 1, 4, 3), // 7 goals, diff 1
+        b('u2', 'g2', 1, 6, 1), // 7 goals, diff 5
+        b('u3', 'g3', 1, 7, 0), // 7 goals, diff 7
+        b('u4', 'g4', 1, 6, 0), // 6 goals, diff 6
+        b('u5', 'g5', 1, 5, 1), // 6 goals, diff 4
       ],
     });
     const out = computeBilan(inp);

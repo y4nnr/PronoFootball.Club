@@ -221,13 +221,13 @@ export interface BilanOutput {
   podiums: CompetitionPodium[];         // completed-in-year, chronological
   inProgressPodium: CompetitionPodium | null; // latest "en cours" comp with games in year
   kingOfYear: PlayerPoints[];           // top 3 players by year points
-  mostPointsInADay: BigDay[];           // top 1 (ties share rank 1)
+  mostPointsInADay: BigDay[];           // top 1 + up to 3 runners (ties share rank)
   bestDayAverage: BestDayAverage[];     // top 3 (ties)
   festival: FestivalGame[];             // top 2 highest-scoring games
   nobodyRightCount: number;             // games where nobody got the result (or a toopil)
   nobodyRightGames: FestivalGame[];     // all of them, for the flying-chips animation
-  topBetScore: ScoreCount;              // most predicted score
-  topActualScore: ScoreCount;           // most frequent final score
+  topBetScores: ScoreCount[];           // most predicted scores (top 4)
+  topActualScores: ScoreCount[];        // most frequent final scores (top 4)
   awards: Award[];                      // the 13 awards in the order from build_data.py
   personals: Record<string, PersonalBilan>; // keyed by userId
   /** Earliest UPCOMING game with date > now(), across all competitions. Used
@@ -524,11 +524,13 @@ export function computeBilan(input: BilanInput): BilanOutput {
 
   const compById = new Map(competitions.map(c => [c.id, c]));
 
-  // -------- Most points in a day (top 1 with ties) -----------------------
+  // -------- Most points in a day (top 1 + 3 runners, ties share rank) ----
+  // Returns up to 4 entries so the slide can show winner + rows 2–3–4,
+  // matching La meilleure journée's template.
   const mostPointsInADay: BigDay[] = topNWithTies(
     dayAggList.map(a => ({ ...a, _key: a.points })),
     (a, b) => b.points - a.points || b.gamesCount - a.gamesCount,
-    1,
+    4,
   ).map(a => ({
     ...userRef(userById.get(a.userId), a.userId),
     date: a.dateKey,
@@ -602,14 +604,14 @@ export function computeBilan(input: BilanInput): BilanOutput {
     if (v) v.count += 1;
     else betScoreCount.set(k, { home: b.score1, away: b.score2, count: 1 });
   }
-  const topBetScoreRaw = Array.from(betScoreCount.values()).sort((a, b) => b.count - a.count)[0] ?? {
-    home: 0, away: 0, count: 0,
-  };
-  const topBetScore: ScoreCount = {
-    home: topBetScoreRaw.home, away: topBetScoreRaw.away,
-    label: `${topBetScoreRaw.home}-${topBetScoreRaw.away}`,
-    count: topBetScoreRaw.count,
-  };
+  const topBetScores: ScoreCount[] = Array.from(betScoreCount.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 4)
+    .map(r => ({
+      home: r.home, away: r.away,
+      label: `${r.home}-${r.away}`,
+      count: r.count,
+    }));
 
   const actualScoreCount = new Map<string, { home: number; away: number; count: number }>();
   for (const g of yearFootballGames) {
@@ -618,14 +620,14 @@ export function computeBilan(input: BilanInput): BilanOutput {
     if (v) v.count += 1;
     else actualScoreCount.set(k, { home: g.homeScore, away: g.awayScore, count: 1 });
   }
-  const topActualScoreRaw = Array.from(actualScoreCount.values()).sort(
-    (a, b) => b.count - a.count,
-  )[0] ?? { home: 0, away: 0, count: 0 };
-  const topActualScore: ScoreCount = {
-    home: topActualScoreRaw.home, away: topActualScoreRaw.away,
-    label: `${topActualScoreRaw.home}-${topActualScoreRaw.away}`,
-    count: topActualScoreRaw.count,
-  };
+  const topActualScores: ScoreCount[] = Array.from(actualScoreCount.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 4)
+    .map(r => ({
+      home: r.home, away: r.away,
+      label: `${r.home}-${r.away}`,
+      count: r.count,
+    }));
 
   // -------- Awards -------------------------------------------------------
   const awards = computeAwards({
@@ -700,8 +702,8 @@ export function computeBilan(input: BilanInput): BilanOutput {
     festival,
     nobodyRightCount: nobodyRightGames.length,
     nobodyRightGames,
-    topBetScore,
-    topActualScore,
+    topBetScores,
+    topActualScores,
     awards,
     personals,
   };

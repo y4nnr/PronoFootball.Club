@@ -41,7 +41,8 @@ type Slide =
   | { kind: 'best-day-average' }
   | { kind: 'festival' }
   | { kind: 'nobody-right' }
-  | { kind: 'scores' }
+  | { kind: 'top-bet-score' }
+  | { kind: 'top-final-score' }
   | { kind: 'award'; award: Award }
   | { kind: 'podium-inprogress'; podium: CompetitionPodium }
   | { kind: 'personal'; personal: PersonalBilan }
@@ -80,7 +81,11 @@ function buildSlides(data: BilanOutput, me: PersonalBilan | null): Slide[] {
   if (data.bestDayAverage.length > 0) ch2.push({ kind: 'best-day-average' });
   if (data.festival.length > 0) ch2.push({ kind: 'festival' });
   if (data.nobodyRightCount > 0) ch2.push({ kind: 'nobody-right' });
-  if (data.topBetScore.count > 0 || data.topActualScore.count > 0) ch2.push({ kind: 'scores' });
+  // Two separate slides, next to each other, so each gets its own header +
+  // hero + runners and sits in the same chapter-2 template as the other
+  // stat slides.
+  if (data.topBetScores.length > 0) ch2.push({ kind: 'top-bet-score' });
+  if (data.topActualScores.length > 0) ch2.push({ kind: 'top-final-score' });
 
   // Chapter 3 — awards ceremony, closed by the Ballon d'Or as the finale.
   const ch3: Slide[] = [];
@@ -869,10 +874,11 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
       );
     }
     case 'most-points-day': {
-      const d = data.mostPointsInADay[0];
+      const [d, ...rest] = data.mostPointsInADay;
       return (
         <DayStatSlide
           title="Le plus de points en une journée"
+          subtitle="le total de points sur une seule journée"
           avatarUrl={d.profilePictureUrl}
           name={d.userName}
           numericValue={d.points}
@@ -882,8 +888,8 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
           competitionName={d.competitionName}
           competitionLogo={d.competitionLogo}
           tail={`${d.gamesCount} matchs`}
-          runners={[]}
-          runnerFormat={() => ''}
+          runners={rest.slice(0, 3)}
+          runnerFormat={r => `${r.points} pts`}
         />
       );
     }
@@ -948,30 +954,32 @@ function SlideRenderer({ slide, data, awardRevealed, awardAnimDone, onAwardAnimD
     }
     case 'nobody-right':
       return <NobodyRightSlide data={data} />;
-    case 'scores':
+    case 'top-bet-score': {
+      const [top, ...rest] = data.topBetScores;
       return (
-        <div className="h-full flex flex-col items-center justify-center text-center px-6">
-          <div className="w-full max-w-sm">
-            <SectionTitle>Le prono le plus joué</SectionTitle>
-            <div className="font-black text-7xl sm:text-8xl mt-3" style={{ animation: entrance(POP_IN, '0.3s') }}>{data.topBetScore.label}</div>
-            <div className={`mt-2 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, '0.6s') }}>
-              pronostiqué <b className="text-[#34d399]"><CountInt to={data.topBetScore.count} dur={1.0} delayMs={700} /></b> fois en {year}
-            </div>
-          </div>
-          <div
-            className="w-3/4 h-px bg-white/15 my-6 origin-left"
-            style={{ animation: entrance(DRAW_X, '1.4s') }}
-            aria-hidden
-          />
-          <div className="w-full max-w-sm">
-            <SectionTitle accent="gold" delay="1.7s">Le score final le plus fréquent</SectionTitle>
-            <div className="font-black text-7xl sm:text-8xl mt-3 text-[#F5C542]" style={{ animation: entrance(POP_IN, '2.0s') }}>{data.topActualScore.label}</div>
-            <div className={`mt-2 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, '2.3s') }}>
-              <b><CountInt to={data.topActualScore.count} dur={1.0} delayMs={2400} /></b> matchs sur <CountInt to={data.numbers.matches} dur={1.0} delayMs={2400} /> ont fini sur ce score
-            </div>
-          </div>
-        </div>
+        <ScoreRankingSlide
+          title="Le prono le plus joué"
+          subtitle={<>pronostiqué <b className="text-[#34d399]"><CountInt to={top.count} dur={1.0} delayMs={700} /></b> fois en {year}</>}
+          heroLabel={top.label}
+          heroAccent="green"
+          runners={rest.slice(0, 3)}
+          runnerSuffix={n => `${n} fois`}
+        />
       );
+    }
+    case 'top-final-score': {
+      const [top, ...rest] = data.topActualScores;
+      return (
+        <ScoreRankingSlide
+          title="Le score final le plus fréquent"
+          subtitle={<><b><CountInt to={top.count} dur={1.0} delayMs={700} /></b> matchs sur <CountInt to={data.numbers.matches} dur={1.0} delayMs={700} /> ont fini sur ce score</>}
+          heroLabel={top.label}
+          heroAccent="gold"
+          runners={rest.slice(0, 3)}
+          runnerSuffix={n => `${n} matchs`}
+        />
+      );
+    }
     case 'chapter':
       return (
         <ChapterSlide
@@ -1675,6 +1683,65 @@ function DayStatSlide<R extends { userId: string; userName: string; profilePictu
                 <span className="text-white/60 text-[15px]"> · {formatDateFr(r.date, 'short')}</span>
               </div>
               <div className="font-extrabold text-[18px] text-[#34d399]">{runnerFormat(r)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Chapter-2 score-ranking slide (prono le plus joué / score final le plus
+ * fréquent). Same shape as DayStatSlide — SectionTitle, optional subtitle,
+ * hero number, 3 runner rows — so the two scores slides sit visually in
+ * the same template as their siblings.
+ */
+function ScoreRankingSlide({
+  title,
+  subtitle,
+  heroLabel,
+  heroAccent,
+  runners,
+  runnerSuffix,
+}: {
+  title: string;
+  subtitle: React.ReactNode;
+  heroLabel: string;
+  heroAccent: 'green' | 'gold';
+  runners: ReadonlyArray<{ label: string; count: number }>;
+  runnerSuffix: (count: number) => string;
+}) {
+  const heroColor = heroAccent === 'gold' ? 'text-[#F5C542]' : 'text-[#34d399]';
+  const RUNNERS_BASE_MS = 1300;
+  const RUNNERS_STEP_MS = 180;
+  return (
+    <div className="h-full flex flex-col justify-center text-center px-6 pb-6">
+      <SectionTitle accent={heroAccent}>{title}</SectionTitle>
+      <div className={`mt-1 ${TEXT_SECONDARY}`} style={{ animation: entrance(FADE_UP, '0.6s') }}>
+        {subtitle}
+      </div>
+      <div className="mt-4 flex flex-col items-center">
+        <div
+          className={`font-black leading-none ${heroColor} text-[72px] sm:text-[88px]`}
+          style={{ animation: entrance(POP_IN, '0.3s') }}
+        >
+          {heroLabel}
+        </div>
+      </div>
+      {runners.length > 0 && (
+        <div className="mt-6 self-center w-[85%] max-w-sm divide-y divide-white/10">
+          {runners.map((r, i) => (
+            <div
+              key={`${r.label}-${i}`}
+              className="flex items-center gap-3 h-[52px]"
+              style={{ animation: entrance(FADE_RIGHT, `${(RUNNERS_BASE_MS + i * RUNNERS_STEP_MS) / 1000}s`) }}
+            >
+              <div className="w-5 text-[13px] text-white/60 text-right">{i + 2}</div>
+              <div className="flex-1 text-left min-w-0 leading-snug">
+                <span className={`font-extrabold text-[22px] ${heroColor}`}>{r.label}</span>
+              </div>
+              <div className="font-extrabold text-[16px] text-white/80">{runnerSuffix(r.count)}</div>
             </div>
           ))}
         </div>
