@@ -402,6 +402,22 @@ export function computeBilan(input: BilanInput): BilanOutput {
     .filter(c => compIdsWithYearGames.has(c.id))
     .sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
 
+  // startDate/endDate on the podium is what the UI shows under the title.
+  // Prefer the actual first/last kickoff of the competition — the stored
+  // c.startDate / c.endDate on Competition is a planning date that is often
+  // a day or two off the real schedule. Fall back to the competition's own
+  // dates only when no game records survive for it.
+  const rangeFromGames = (allCompGames: typeof games, fallbackStart: Date, fallbackEnd: Date) => {
+    if (allCompGames.length === 0) return { start: fallbackStart, end: fallbackEnd };
+    let min = allCompGames[0].date;
+    let max = allCompGames[0].date;
+    for (const g of allCompGames) {
+      if (g.date < min) min = g.date;
+      if (g.date > max) max = g.date;
+    }
+    return { start: min, end: max };
+  };
+
   // -------- Podiums for completed comps in year --------------------------
   // "Completed in year" means: COMPLETED status AND endDate falls in the year.
   // Totals cover every game of the competition (so a comp spanning two years
@@ -413,11 +429,12 @@ export function computeBilan(input: BilanInput): BilanOutput {
     if (c.status !== 'COMPLETED') continue;
     const compGames = games.filter(g => g.competitionId === c.id);
     const entries = standingsFor(c.id, compGames, bets, users, competitionUsers, true);
+    const range = rangeFromGames(compGames, c.startDate, c.endDate);
     podiums.push({
       competition: compRef(c),
       status: 'COMPLETED',
-      startDate: dayKey(c.startDate),
-      endDate: dayKey(c.endDate),
+      startDate: range.start.toISOString(),
+      endDate: range.end.toISOString(),
       entries,
     });
   }
@@ -433,11 +450,14 @@ export function computeBilan(input: BilanInput): BilanOutput {
     const c = activeComps[0];
     const compGames = games.filter(g => g.competitionId === c.id && g.date < yearEnd);
     const entries = standingsFor(c.id, compGames, bets, users, competitionUsers, false);
+    // For in-progress, the UI only shows the "Depuis le <startDate>" — but
+    // we still populate endDate for consistency.
+    const range = rangeFromGames(compGames, c.startDate, c.endDate);
     inProgressPodium = {
       competition: compRef(c),
       status: 'IN_PROGRESS',
-      startDate: dayKey(c.startDate),
-      endDate: dayKey(c.endDate),
+      startDate: range.start.toISOString(),
+      endDate: range.end.toISOString(),
       entries,
     };
   }

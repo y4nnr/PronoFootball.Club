@@ -620,6 +620,28 @@ function shortCompetitionName(full: string): string {
   return s;
 }
 
+// --- Paris date formatting (for podium date ranges) ---------------------
+
+function formatParisDay(iso: string, withYear: boolean): string {
+  return new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris',
+    day: 'numeric',
+    month: 'short',
+    ...(withYear ? { year: 'numeric' as const } : {}),
+  }).format(new Date(iso));
+}
+
+function parisYear(iso: string): string {
+  return new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Paris', year: 'numeric' }).format(new Date(iso));
+}
+
+// "16 sept. 2025 – 30 mai 2026", or "7 févr. – 14 mars 2026" when both
+// dates fall in the same Paris calendar year.
+function formatCompetitionRange(startIso: string, endIso: string): string {
+  const sameYear = parisYear(startIso) === parisYear(endIso);
+  return `${formatParisDay(startIso, !sameYear)} – ${formatParisDay(endIso, true)}`;
+}
+
 // --- Music ---------------------------------------------------------------
 
 const MUSIC_TARGET_VOL = 0.12;    // calm bed under the text
@@ -1031,8 +1053,19 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
         <div className="w-20 h-20 bg-white/10 rounded-xl grid place-items-center text-3xl mb-3">🏆</div>
       )}
       <SectionTitle>
-        {podium.competition.name}{inProgress ? ' · en cours' : ''}
+        {podium.competition.name}
       </SectionTitle>
+      <div className={`mt-2 ${TEXT_SECONDARY} text-white/70`}>
+        {inProgress
+          ? `Depuis le ${formatParisDay(podium.startDate, true)}`
+          : formatCompetitionRange(podium.startDate, podium.endDate)}
+      </div>
+      {inProgress && (
+        <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-white/80 text-[13px] uppercase tracking-wide font-semibold">
+          <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden />
+          En cours
+        </div>
+      )}
       <div className="mt-6 flex items-end justify-center gap-4 w-full max-w-sm">
         <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: podiumAnim(FADE_UP, '0.8s') }}>
           {second.map(p => (
