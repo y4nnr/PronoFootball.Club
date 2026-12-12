@@ -433,28 +433,6 @@ describe('computeBilan — awards', () => {
     expect(prono.nominees.every(n => n.rank === 1)).toBe(true);
   });
 
-  it('Abonné au podium = count of 3rd places across in-year competitions', () => {
-    const inp = makeInput({
-      users: [u('u1', 'A'), u('u2', 'B'), u('u3', 'C')],
-      competitions: [
-        c('c1', 'C1', '2026-01-01', '2026-02-01', 'COMPLETED'),
-        c('c2', 'C2', '2026-03-01', '2026-04-01', 'COMPLETED'),
-      ],
-      games: [
-        g('g1', 'c1', '2026-01-10', 1, 0),
-        g('g2', 'c2', '2026-03-10', 1, 0),
-      ],
-      bets: [
-        b('u1', 'g1', 3, 1, 0), b('u2', 'g1', 1, 2, 1), b('u3', 'g1', 0, 0, 1),
-        b('u1', 'g2', 3, 1, 0), b('u2', 'g2', 1, 2, 1), b('u3', 'g2', 0, 0, 1),
-      ],
-      competitionUsers: [cu('c1', 'u1'), cu('c1', 'u2'), cu('c1', 'u3'), cu('c2', 'u1'), cu('c2', 'u2'), cu('c2', 'u3')],
-    });
-    const out = computeBilan(inp);
-    const podium3 = out.awards.find(a => a.id === 'podium')!;
-    // C was 3rd in both c1 and c2.
-    expect(podium3.nominees[0]).toMatchObject({ userName: 'C', numericValue: 2 });
-  });
 });
 
 describe('computeBilan — personals', () => {

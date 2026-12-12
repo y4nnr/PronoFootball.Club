@@ -27,20 +27,29 @@ import { createPortal } from 'react-dom';
 import type { BilanOutput, PersonalBilan, CompetitionPodium, Award, AwardMatchContext, NextGame, CompetitionRef, BigDay, BestDayAverage } from '../lib/bilan';
 
 /**
- * Card-size context. We measure the real `.bilan-card` height (not the
- * viewport) so slides can scale themselves to what's actually visible.
- * Android Chrome with the URL bar showing eats 60-100 px off dvh; pretending
- * the slide has viewport height was pushing the 3rd runner row below the
- * card's bottom edge. `slideHeight` already discounts the 72 px top + 16 px
- * bottom padding of the slide wrapper — callers consume it directly.
+ * Card-size context. Density is driven by MEASUREMENT, not viewport
+ * breakpoints: PlayerFrame renders each slide at level 0, inspects the
+ * resulting layout, and bumps the level up until nothing overflows the
+ * card (or the ceiling at level 3 is hit). Each step shrinks the hero
+ * avatar, the big number and the gaps; veryDense also drops the last
+ * runner row, ultraDense drops one more. Thresholded breakpoints kept
+ * missing real devices — for instance a 412×700 card above the old
+ * dense:≤640 cutoff still overflowed on Android Chrome with the URL
+ * bar up — so correctness now comes from the measurement loop in
+ * PlayerFrame, not from a size table.
  */
 interface BilanCardSize {
   cardHeight: number;
   slideHeight: number;
-  dense: boolean;       // slideHeight <= 640 — scale hero down a notch
-  veryDense: boolean;   // slideHeight <= 560 — also drop the last runner
+  densityLevel: 0 | 1 | 2 | 3;
+  dense: boolean;       // densityLevel >= 1 — smaller hero
+  veryDense: boolean;   // densityLevel >= 2 — also drops the last runner
+  ultraDense: boolean;  // densityLevel >= 3 — smallest + one fewer runner
 }
-const BilanCardSizeContext = createContext<BilanCardSize>({ cardHeight: 844, slideHeight: 756, dense: false, veryDense: false });
+const BilanCardSizeContext = createContext<BilanCardSize>({
+  cardHeight: 844, slideHeight: 756, densityLevel: 0,
+  dense: false, veryDense: false, ultraDense: false,
+});
 function useBilanCardSize() { return useContext(BilanCardSizeContext); }
 
 // ---- Slide model --------------------------------------------------------
@@ -230,11 +239,8 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   const [showRevealPill, setShowRevealPill] = useState(false);
   const touchStart = useRef<{ x: number; y: number; t: number } | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  // Measured card height. Drives the dense/veryDense flags that slides read
-  // via BilanCardSizeContext to scale themselves to the visible area
-  // (Android Chrome's URL bar eats 60-100 px off dvh and used to clip the
-  // 3rd runner row). ResizeObserver so the flags flip live when the URL bar
-  // hides on scroll.
+  // Measured card height — informational only. Density is chosen by the
+  // measure-and-step loop below, not by comparing cardHeight to a table.
   const [cardHeight, setCardHeight] = useState<number>(0);
   useLayoutEffect(() => {
     const el = cardRef.current;
@@ -245,16 +251,71 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Measure-and-step density. Every slide starts at level 0; after layout
+  // we scan the slide wrapper for any descendant whose bottom reaches past
+  // the card's visible bottom and bump the level until it fits (max 3).
+  // Fixed thresholds kept missing real devices — a 412×700 card still
+  // overflowed Prono le plus fou — so correctness comes from measurement
+  // here, not from a lookup. The loop is capped so a slide that genuinely
+  // can't fit even at ultraDense just renders at ultraDense.
+  const [densityLevel, setDensityLevel] = useState<0 | 1 | 2 | 3>(0);
+  const slideWrapperRef = useRef<HTMLDivElement>(null);
+  const bumpDensity = useCallback(() => {
+    setDensityLevel(lv => (lv < 3 ? ((lv + 1) as 0 | 1 | 2 | 3) : lv));
+  }, []);
+  useLayoutEffect(() => {
+    const outer = slideWrapperRef.current;
+    if (!outer) return;
+    const check = () => {
+      const outerRect = outer.getBoundingClientRect();
+      // Slide wrapper has paddingBottom:16, so the visible floor for content
+      // sits 16 px above the card's bottom edge.
+      const limit = outerRect.bottom - 16;
+      let maxBottom = 0;
+      outer.querySelectorAll<HTMLElement>('*').forEach(child => {
+        const r = child.getBoundingClientRect();
+        if (r.height === 0 || r.width === 0) return;
+        if (r.bottom > maxBottom) maxBottom = r.bottom;
+      });
+      if (maxBottom > limit + 1) bumpDensity();
+    };
+    check();
+    // Entrance animations use popIn (scale 0.75 → 1) and fadeInUp — scale
+    // shrinks the measured bounding box while the keyframe runs, so a fresh
+    // getBoundingClientRect at mount under-reports final size. Re-measure
+    // on a spread of settle intervals so the cascade reaches its final
+    // level well before a typical 3 s screenshot settle: short intervals
+    // catch the popIn end (~700 ms), later ones the fadeInUp from an award
+    // reveal hero that mounts at ~2.5 s.
+    const timers = [250, 600, 1200, 2000, 3200].map(ms => window.setTimeout(check, ms));
+    const ro = new ResizeObserver(check);
+    ro.observe(outer);
+    return () => {
+      for (const id of timers) window.clearTimeout(id);
+      ro.disconnect();
+    };
+    // awardRevealed/awardAnimDone re-run this so the award slide's grid →
+    // hero transition (which grows the content box without changing the
+    // outer wrapper size that RO watches) triggers a fresh overflow check.
+    // `index` is in the deps too so the cascade restarts on every slide
+    // navigation — otherwise an A→B where B's natural density happens to
+    // match A's keeps the old slide's cached ResizeObserver and never
+    // probes B's layout.
+  }, [index, densityLevel, bumpDensity, awardRevealed, awardAnimDone]);
+
   const cardSize = useMemo<BilanCardSize>(() => {
     // Slide wrapper padding: 72 px top + 16 px bottom (PlayerFrame below).
     const slideHeight = Math.max(0, cardHeight - 88);
     return {
       cardHeight,
       slideHeight,
-      dense: slideHeight > 0 && slideHeight <= 640,
-      veryDense: slideHeight > 0 && slideHeight <= 560,
+      densityLevel,
+      dense: densityLevel >= 1,
+      veryDense: densityLevel >= 2,
+      ultraDense: densityLevel >= 3,
     };
-  }, [cardHeight]);
+  }, [cardHeight, densityLevel]);
 
   const slide = slides[index] ?? slides[0];
   const total = slides.length;
@@ -265,6 +326,11 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
   useEffect(() => {
     setAwardRevealed(false);
     setAwardAnimDone(false);
+  }, [index]);
+  // Reset measured density every time the slide changes; the measure-and-
+  // step loop then feeds its way up to a fit for the new content.
+  useLayoutEffect(() => {
+    setDensityLevel(0);
   }, [index]);
 
   // Reveal-pill timer — only runs on award slides before the user has tapped
@@ -395,7 +461,7 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
               lose them; the music hook lives here too, so it's unaffected;
               NobodyRightSlide's FlyChip trajectories are useMemo'd on a
               deterministic seed, so they're identical across mounts. */}
-          <div key={index} className="absolute inset-0 z-10 pointer-events-none" style={{ paddingTop: '72px', paddingBottom: '16px' }}>
+          <div key={index} ref={slideWrapperRef} data-density={densityLevel} className="absolute inset-0 z-10 pointer-events-none" style={{ paddingTop: '72px', paddingBottom: '16px' }}>
             <BilanCardSizeContext.Provider value={cardSize}>
               <SlideRenderer
                 slide={slide}
@@ -1041,24 +1107,31 @@ const entrance = podiumAnim;
 const TEXT_SECONDARY = 'text-[15px] sm:text-[16px] text-white/75 leading-snug';
 
 function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProgress: boolean }) {
-  const { dense, veryDense } = useBilanCardSize();
+  const { dense, veryDense, ultraDense } = useBilanCardSize();
   const first = podium.entries.filter(e => e.position === 1);
   const second = podium.entries.filter(e => e.position === 2);
   const third = podium.entries.filter(e => e.position === 3);
   const tieAtFirst = first.length > 1;
   // In-progress podiums add two extra lines (En cours pill + "la suite en
   // janvier"), so the whole column shrinks a notch sooner than a completed
-  // one.
-  const compact = veryDense || (dense && inProgress);
-  const logoSize   = compact ? 'w-16 h-16' : 'w-20 h-20';
-  const logoMb     = compact ? 'mb-2' : 'mb-3';
-  const firstSz    = compact ? 88 : dense ? 100 : 110;
-  const secondSz   = compact ? 56 : dense ? 64 : 70;
-  const thirdSz    = compact ? 48 : dense ? 56 : 60;
-  const barFirst   = compact ? 'h-16' : 'h-24';
-  const barSecond  = compact ? 'h-12' : 'h-16';
-  const barThird   = compact ? 'h-7'  : 'h-10';
-  const podiumGap  = compact ? 'mt-3' : dense ? 'mt-4' : 'mt-6';
+  // one. veryDense collapses to the same compact tier as level 1 since
+  // measure-and-step will bump past level 1 only when overflow persists.
+  const compact = dense && (inProgress || veryDense);
+  const extraCompact = veryDense && inProgress || ultraDense;
+  const logoSize   = extraCompact ? 'w-10 h-10' : compact ? 'w-16 h-16' : 'w-20 h-20';
+  const logoMb     = extraCompact ? 'mb-1' : compact ? 'mb-2' : 'mb-3';
+  const firstSz    = extraCompact ? 64 : compact ? 88 : dense ? 100 : 110;
+  const secondSz   = extraCompact ? 44 : compact ? 56 : dense ? 64 : 70;
+  const thirdSz    = extraCompact ? 36 : compact ? 48 : dense ? 56 : 60;
+  const barFirst   = extraCompact ? 'h-10' : compact ? 'h-16' : 'h-24';
+  const barSecond  = extraCompact ? 'h-7'  : compact ? 'h-12' : 'h-16';
+  const barThird   = extraCompact ? 'h-4'  : compact ? 'h-7'  : 'h-10';
+  const podiumGap  = extraCompact ? 'mt-1' : compact ? 'mt-3' : dense ? 'mt-4' : 'mt-6';
+  const nameClass  = extraCompact ? 'text-xs' : 'text-sm';
+  const pointsClass = extraCompact ? 'text-base' : 'text-lg';
+  const firstNameClass = extraCompact ? 'text-sm' : 'text-lg';
+  const firstPointsClass = extraCompact ? 'text-base' : 'text-2xl';
+  const rankClass = extraCompact ? 'text-sm' : 'text-xl';
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
       {podium.competition.logo ? (
@@ -1082,43 +1155,46 @@ function PodiumSlide({ podium, inProgress }: { podium: CompetitionPodium; inProg
       )}
       <div className={`${podiumGap} flex items-end justify-center gap-4 w-full max-w-sm`}>
         <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: podiumAnim(FADE_UP, '0.8s') }}>
-          {second.map(p => (
+          {(extraCompact ? second.slice(0, 1) : second).map(p => (
             <div key={p.userId} className="flex flex-col items-center">
-              <div className="text-xl font-extrabold text-[#F5C542]">2</div>
+              <div className={`${rankClass} font-extrabold text-[#F5C542]`}>2</div>
               <Avatar name={p.userName} url={p.profilePictureUrl} size={secondSz} />
-              <div className="mt-2 font-extrabold text-sm">{p.userName}</div>
-              <div className="font-black text-lg text-[#34d399]">{p.points} pts</div>
+              <div className={`mt-2 font-extrabold ${nameClass}`}>{p.userName}</div>
+              <div className={`font-black ${pointsClass} text-[#34d399]`}>{p.points} pts</div>
             </div>
           ))}
           <div className={`w-full ${barSecond} mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/60 to-transparent`} />
         </div>
         <div className="flex-1 flex flex-col items-center" style={{ animation: podiumAnim(POP_IN, '0.2s') }}>
-          {first.map(p => (
+          {/* Ultra-compact: a tied first (3+ people stacked) blows the column
+              past the card bottom on 320×568. Show one avatar; the
+              "Égalité à la 1ère place" message below already names the tie. */}
+          {(extraCompact ? first.slice(0, 1) : first).map(p => (
             <div key={p.userId} className="flex flex-col items-center">
-              <div className="text-xl font-extrabold text-[#F5C542]">1 🏆</div>
+              <div className={`${rankClass} font-extrabold text-[#F5C542]`}>1 🏆</div>
               <Avatar name={p.userName} url={p.profilePictureUrl} size={firstSz} glow />
-              <div className="mt-2 font-extrabold text-lg">{p.userName}</div>
-              <div className="font-black text-2xl text-[#34d399]">{p.points} pts</div>
+              <div className={`mt-2 font-extrabold ${firstNameClass}`}>{p.userName}</div>
+              <div className={`font-black ${firstPointsClass} text-[#34d399]`}>{p.points} pts</div>
             </div>
           ))}
           <div className={`w-full ${barFirst} mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/70 to-transparent`} />
         </div>
         <div className="flex-1 flex flex-col items-center opacity-90" style={{ animation: podiumAnim(FADE_UP, '1.2s') }}>
-          {third.map(p => (
+          {(extraCompact ? third.slice(0, 1) : third).map(p => (
             <div key={p.userId} className="flex flex-col items-center">
-              <div className="text-xl font-extrabold text-[#F5C542]">3</div>
+              <div className={`${rankClass} font-extrabold text-[#F5C542]`}>3</div>
               <Avatar name={p.userName} url={p.profilePictureUrl} size={thirdSz} />
-              <div className="mt-2 font-extrabold text-sm">{p.userName}</div>
-              <div className="font-black text-lg text-[#34d399]">{p.points} pts</div>
+              <div className={`mt-2 font-extrabold ${nameClass}`}>{p.userName}</div>
+              <div className={`font-black ${pointsClass} text-[#34d399]`}>{p.points} pts</div>
             </div>
           ))}
           <div className={`w-full ${barThird} mt-2 rounded-t-xl bg-gradient-to-b from-[#00A36C]/50 to-transparent`} />
         </div>
       </div>
-      {tieAtFirst && (
+      {tieAtFirst && !extraCompact && (
         <div className={`${compact ? 'mt-3' : 'mt-6'} ${TEXT_SECONDARY} max-w-xs`}>Égalité à la 1ʳᵉ place</div>
       )}
-      {inProgress && (
+      {inProgress && !extraCompact && (
         <div className={`${compact ? 'mt-2' : 'mt-4'} ${TEXT_SECONDARY} max-w-xs`}>Rien n'est joué : la suite en janvier</div>
       )}
     </div>
@@ -1188,19 +1264,31 @@ function NextGameBlock({ game, fallbackYear: _fallbackYear }: { game: NextGame; 
 }
 
 function PronoFouHero({ match: m }: { match: AwardMatchContext }) {
-  const { dense, veryDense } = useBilanCardSize();
+  const { dense, veryDense, ultraDense } = useBilanCardSize();
   const shortName = shortCompetitionName(m.competitionName);
   // Shrink the three stacked blocks together on short cards — otherwise the
   // Prono-le-plus-fou hero + match card + context block + three loser rows
-  // overflow the 390×664 viewport.
-  const heroFontSize = veryDense
-    ? 'clamp(32px, 10vw, 44px)'
-    : dense
-      ? 'clamp(40px, 12vw, 52px)'
-      : 'clamp(44px, 14vw, 60px)';
-  const matchCardPad = veryDense ? 'p-2' : 'p-2.5';
-  const matchGap     = veryDense ? 'mt-2' : 'mt-3';
-  const contextGap   = veryDense ? 'mt-1.5' : 'mt-2';
+  // overflow even on 412×700 (seen on Android Chrome with the URL bar).
+  // Driven by measure-and-step so the right density is chosen for whatever
+  // card height the device actually renders at.
+  const heroFontSize = ultraDense
+    ? 'clamp(22px, 7vw, 30px)'
+    : veryDense
+      ? 'clamp(32px, 10vw, 44px)'
+      : dense
+        ? 'clamp(40px, 12vw, 52px)'
+        : 'clamp(44px, 14vw, 60px)';
+  const matchCardPad = ultraDense ? 'p-1' : veryDense ? 'p-2' : 'p-2.5';
+  const matchGap     = ultraDense ? 'mt-1' : veryDense ? 'mt-2' : 'mt-3';
+  const contextGap   = ultraDense ? 'mt-1' : veryDense ? 'mt-1.5' : 'mt-2';
+  // Stack context on one line on dense too, not just veryDense — the 3-line
+  // date/comp/matchs block is what pushed the 4th loser row off the card at
+  // 412×700 above the old dense threshold.
+  const contextRow = veryDense || dense || ultraDense;
+  // At ultraDense, drop the context line entirely — the match card already
+  // shows the fixture, and ultraDense already dropped every loser row, so
+  // the extra date/comp info is the easiest line to lose.
+  const showContext = !ultraDense;
   return (
     <>
       {/* Hero: the bet. The PRONO is what makes the story — it dominates. */}
@@ -1222,20 +1310,23 @@ function PronoFouHero({ match: m }: { match: AwardMatchContext }) {
         <TeamLogo name={m.awayTeamName} logo={m.awayTeamLogo} small />
       </div>
       {/* Context — single flex-wrap line on short cards so the date can tuck
-          up next to the comp instead of taking its own row. */}
-      <div className={`${contextGap} ${TEXT_SECONDARY} flex ${veryDense ? 'flex-row flex-wrap' : 'flex-col'} items-center justify-center gap-x-1.5 gap-y-0.5 max-w-[95%]`}>
-        <div className="flex items-center justify-center gap-1.5 flex-wrap">
-          <span>Prono&nbsp;: {m.betScore}</span>
-          <span aria-hidden>·</span>
-          {m.competitionLogo && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={m.competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
-          )}
-          <span>{shortName}</span>
+          up next to the comp instead of taking its own row. Dropped entirely
+          at ultraDense (the match card already carries the fixture). */}
+      {showContext && (
+        <div className={`${contextGap} ${TEXT_SECONDARY} flex ${contextRow ? 'flex-row flex-wrap' : 'flex-col'} items-center justify-center gap-x-1.5 gap-y-0.5 max-w-[95%]`}>
+          <div className="flex items-center justify-center gap-1.5 flex-wrap">
+            <span>Prono&nbsp;: {m.betScore}</span>
+            <span aria-hidden>·</span>
+            {m.competitionLogo && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={m.competitionLogo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
+            )}
+            <span>{shortName}</span>
+          </div>
+          {contextRow && <span aria-hidden>·</span>}
+          <div>{formatDateFr(m.date, 'short')}</div>
         </div>
-        {veryDense && <span aria-hidden>·</span>}
-        <div>{formatDateFr(m.date, 'short')}</div>
-      </div>
+      )}
     </>
   );
 }
@@ -1246,24 +1337,32 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
   animDone: boolean;
   onAnimDone: () => void;
 }) {
-  const { dense, veryDense } = useBilanCardSize();
+  const { dense, veryDense, ultraDense } = useBilanCardSize();
   // Hero sizing — shrink avatar, name and loser row on short cards so the
-  // Éternel-Dauphin-style competition list stays on screen with the runner
-  // rows underneath.
-  const heroEmojiClass  = veryDense ? 'text-4xl' : dense ? 'text-5xl' : 'text-5xl sm:text-6xl';
-  const heroTitleClass  = veryDense ? 'text-xl' : dense ? 'text-2xl' : 'text-2xl sm:text-3xl';
-  const heroDescClass   = veryDense ? 'max-w-sm text-[13px]' : 'max-w-sm';
-  const heroPadTop      = veryDense ? 'pt-3' : dense ? 'pt-4' : 'pt-6';
-  const heroGap         = veryDense ? 'mt-3' : dense ? 'mt-4' : 'mt-5';
-  const winnerAvatarSz  = veryDense ? 76 : dense ? 88 : 110;
-  const winnerMatchSz   = veryDense ? 72 : dense ? 84 : 96;
-  const winnerNameClass = veryDense ? 'text-xl' : dense ? 'text-2xl' : 'text-2xl sm:text-3xl';
-  const coAvatarSz      = veryDense ? 52 : dense ? 58 : 64;
-  const loserRowClass   = veryDense ? 'h-[36px]' : dense ? 'h-[40px]' : 'h-[44px]';
-  const loserGap        = veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
+  // runner rows underneath keep room.
+  const heroEmojiClass  = ultraDense ? 'text-3xl' : veryDense ? 'text-4xl' : dense ? 'text-5xl' : 'text-5xl sm:text-6xl';
+  const heroTitleClass  = ultraDense ? 'text-lg' : veryDense ? 'text-xl' : dense ? 'text-2xl' : 'text-2xl sm:text-3xl';
+  const heroDescClass   = ultraDense ? 'max-w-sm text-[12px]' : veryDense ? 'max-w-sm text-[13px]' : 'max-w-sm';
+  const heroPadTop      = ultraDense ? 'pt-2' : veryDense ? 'pt-3' : dense ? 'pt-4' : 'pt-6';
+  const heroGap         = ultraDense ? 'mt-2' : veryDense ? 'mt-3' : dense ? 'mt-4' : 'mt-5';
+  const winnerAvatarSz  = ultraDense ? 56 : veryDense ? 76 : dense ? 88 : 110;
+  const winnerMatchSz   = ultraDense ? 48 : veryDense ? 68 : dense ? 80 : 96;
+  const winnerNameClass = ultraDense ? 'text-base' : veryDense ? 'text-xl' : dense ? 'text-2xl' : 'text-2xl sm:text-3xl';
+  const coAvatarSz      = ultraDense ? 40 : veryDense ? 52 : dense ? 58 : 64;
+  const loserRowClass   = ultraDense ? 'h-[28px]' : veryDense ? 'h-[36px]' : dense ? 'h-[40px]' : 'h-[44px]';
+  const loserGap        = ultraDense ? 'mt-1' : veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
   const rankedTop4 = useMemo(() => award.nominees.slice(0, 4), [award.nominees]);
   const winners = useMemo(() => award.nominees.slice(0, award.winners), [award.nominees, award.winners]);
-  const losers = useMemo(() => award.nominees.slice(award.winners), [award.nominees, award.winners]);
+  // ultraDense drops loser rows so the hero stays visible on tiny viewports
+  // (320×568-class). Match-having awards (prono-fou) have a hero that is
+  // already match card + bet + context — they drop every loser row at
+  // ultraDense. Everybody else keeps all but the lowest.
+  const hasMatch = Boolean(award.nominees[0]?.match);
+  const losers = useMemo(() => {
+    const rest = award.nominees.slice(award.winners);
+    if (ultraDense) return hasMatch ? [] : rest.slice(0, Math.max(0, rest.length - 1));
+    return rest;
+  }, [award.nominees, award.winners, ultraDense, hasMatch]);
   // Pre-reveal grid order: strictly alphabetical, so winner position gives
   // nothing away. fr-locale compare so accents collate as French readers
   // expect.
@@ -1349,8 +1448,7 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
             {isCoWinners ? (
               // Condensed co-winner layout: small avatars side by side so all
               // of them fit on 360×740 without clipping. One shared trophy
-              // above the row. Competition list (if any) stacks compactly
-              // under each winner.
+              // above the row.
               <div className="flex flex-col items-center w-full">
                 <div className="text-2xl mb-2">🏆</div>
                 <div className="flex items-start justify-center gap-3 w-full">
@@ -1359,21 +1457,6 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
                       <Avatar name={n.userName} url={n.profilePictureUrl} size={coAvatarSz} glow />
                       <div className="mt-2 font-black text-base leading-tight truncate w-full">{n.userName}</div>
                       <div className="mt-0.5 text-sm font-extrabold text-[#34d399]">{n.valueLong ?? n.value}</div>
-                      {n.competitionList && n.competitionList.length > 0 && (
-                        <div className={`mt-1.5 ${TEXT_SECONDARY} flex flex-col items-center gap-0.5 text-[12px]`}>
-                          {n.competitionList.map(c => (
-                            <div key={c.id} className="flex items-center justify-center gap-1 max-w-full">
-                              {c.logo ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img src={c.logo} alt="" className="w-4 h-4 object-contain bg-white rounded-[3px] shrink-0" />
-                              ) : (
-                                <span className="w-4 h-4 grid place-items-center text-[10px] shrink-0" aria-hidden>🏆</span>
-                              )}
-                              <span className="leading-tight">{shortCompetitionName(c.name)}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
                     </div>
                   ))}
                 </div>
@@ -1391,32 +1474,11 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
                 {n.match ? (
                   <PronoFouHero match={n.match} />
                 ) : (
-                  <>
-                    {/* valueLong takes over on the hero only (Le Prévoyant uses
-                        it to switch "52 h avant" → "2 j 4 h avant"); grid +
-                        count-up keep the shorter `value` so the counter can
-                        parse it. */}
-                    <div className="mt-1 text-lg font-extrabold text-[#34d399]">{n.valueLong ?? n.value}</div>
-                    {n.competitionList && n.competitionList.length > 0 && (
-                      // Éternel Dauphin / Abonné au podium: one line per
-                      // competition with its logo and short name, so long
-                      // chains ("LdC 25/26 et LdC 26/27 et Mondial 2026") no
-                      // longer wrap and overlap the name.
-                      <div className={`mt-2 ${TEXT_SECONDARY} flex flex-col items-center ${veryDense ? 'gap-0.5 text-[13px]' : 'gap-1'}`}>
-                        {n.competitionList.map(c => (
-                          <div key={c.id} className="flex items-center justify-center gap-1.5">
-                            {c.logo ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={c.logo} alt="" className="w-5 h-5 object-contain bg-white rounded-[4px] p-[2px]" />
-                            ) : (
-                              <span className="w-5 h-5 grid place-items-center text-xs" aria-hidden>🏆</span>
-                            )}
-                            <span>{shortCompetitionName(c.name)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
+                  /* valueLong takes over on the hero only (Le Prévoyant uses
+                     it to switch "52 h avant" → "2 j 4 h avant"); grid +
+                     count-up keep the shorter `value` so the counter can
+                     parse it. */
+                  <div className="mt-1 text-lg font-extrabold text-[#34d399]">{n.valueLong ?? n.value}</div>
                 )}
               </div>
             ))}
@@ -1473,11 +1535,11 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
                   opacity: promoting && !isWinner ? 0 : 1,
                 }}
               >
-                <div className="h-16 flex items-center">
+                <div className={`${ultraDense ? 'h-12' : veryDense ? 'h-14' : 'h-16'} flex items-center`}>
                   <Avatar
                     name={n.userName}
                     url={n.profilePictureUrl}
-                    size={64}
+                    size={ultraDense ? 48 : veryDense ? 56 : 64}
                     glow={promoting && isWinner}
                   />
                 </div>
@@ -1522,13 +1584,15 @@ function formatCountSample(current: number, sample: string): string {
 }
 
 function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: number }) {
-  const { dense, veryDense } = useBilanCardSize();
-  const avatarSize = veryDense ? 84 : dense ? 96 : 110;
-  const nameClass  = veryDense ? 'text-xl' : 'text-2xl';
-  const topGap     = veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
-  const nameGap    = veryDense ? 'mt-2' : 'mt-3';
-  const gridGap    = veryDense ? 'mt-3' : 'mt-4';
-  const awardsGap  = veryDense ? 'mt-4' : 'mt-6';
+  const { dense, veryDense, ultraDense } = useBilanCardSize();
+  const avatarSize = ultraDense ? 56 : veryDense ? 84 : dense ? 96 : 110;
+  const nameClass  = ultraDense ? 'text-base' : veryDense ? 'text-xl' : 'text-2xl';
+  const topGap     = ultraDense ? 'mt-1' : veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
+  const nameGap    = ultraDense ? 'mt-1' : veryDense ? 'mt-2' : 'mt-3';
+  const gridGap    = ultraDense ? 'mt-2' : veryDense ? 'mt-3' : 'mt-4';
+  const awardsGap  = ultraDense ? 'mt-2' : veryDense ? 'mt-4' : 'mt-6';
+  const statPadY   = ultraDense ? 'py-1.5' : 'py-3';
+  const statNumCls = ultraDense ? 'text-lg' : 'text-2xl sm:text-3xl';
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
       <SectionTitle>Ton année {year}</SectionTitle>
@@ -1536,14 +1600,14 @@ function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: numb
         <Avatar name={personal.userName} url={personal.profilePictureUrl} size={avatarSize} glow />
       </div>
       <div className={`${nameGap} font-extrabold ${nameClass}`} style={{ animation: entrance(FADE_UP, '0.6s') }}>{personal.userName}</div>
-      <div className={`${gridGap} grid grid-cols-2 gap-3 w-full max-w-sm`}>
-        <SmallStat n={personal.points}  label="points"                            delayMs={800}  />
-        <SmallStat n={personal.toopils} label="toopils"                 gold      delayMs={950}  />
-        <SmallStat n={`#${personal.rank}`} label={`sur ${personal.totalPlayers}`} delayMs={1100} />
+      <div className={`${gridGap} grid grid-cols-2 gap-2 w-full max-w-sm`}>
+        <SmallStat n={personal.points}  label="points"                            delayMs={800}  padY={statPadY} numCls={statNumCls} />
+        <SmallStat n={personal.toopils} label="toopils"                 gold      delayMs={950}  padY={statPadY} numCls={statNumCls} />
+        <SmallStat n={`#${personal.rank}`} label={`sur ${personal.totalPlayers}`} delayMs={1100} padY={statPadY} numCls={statNumCls} />
         {personal.bestDay ? (
-          <SmallStat n={personal.bestDay.points} label={`pts · ${formatDateFr(personal.bestDay.date, 'short')}`} delayMs={1250} />
+          <SmallStat n={personal.bestDay.points} label={`pts · ${formatDateFr(personal.bestDay.date, 'short')}`} delayMs={1250} padY={statPadY} numCls={statNumCls} />
         ) : (
-          <SmallStat n="—" label="meilleure journée" delayMs={1250} />
+          <SmallStat n="—" label="meilleure journée" delayMs={1250} padY={statPadY} numCls={statNumCls} />
         )}
       </div>
       <div className={`${awardsGap} w-full max-w-sm`} style={{ animation: entrance(FADE_UP, '1.6s') }}>
@@ -1577,7 +1641,7 @@ function PersonalSlide({ personal, year }: { personal: PersonalBilan; year: numb
  * close to clipping.
  */
 function KingSlide({ data, year }: { data: BilanOutput; year: number }) {
-  const { dense, veryDense } = useBilanCardSize();
+  const { dense, veryDense, ultraDense } = useBilanCardSize();
   const firstPlace = useMemo(
     () => data.kingOfYear.filter(k => k.rank === 1).slice(0, 3),
     [data.kingOfYear],
@@ -1586,12 +1650,14 @@ function KingSlide({ data, year }: { data: BilanOutput; year: number }) {
   // Inverted animation delays — same pattern as the single-king path, so
   // whichever branch renders, the final cluster lands last.
   const second = runnersUp.find(k => k.rank === 2) ?? null;
-  const third = runnersUp.find(k => k.rank === 3) ?? null;
-  const kingAvatarSize   = veryDense ? 112 : dense ? 136 : 160;
-  const coKingAvatarSize = veryDense ? 76 : dense ? 88 : 104;
-  const runnerAvatarSize = veryDense ? 52 : 60;
-  const kingNameClass    = veryDense ? 'text-3xl' : dense ? 'text-[2.25rem]' : 'text-4xl sm:text-5xl';
-  const coKingNameClass  = veryDense ? 'text-lg' : dense ? 'text-xl' : 'text-2xl';
+  // Ultra-dense drops the 3rd runner — we'd rather lose rank-3 than clip it
+  // under the "toopil.app" footer. The measure-and-step loop picks the step.
+  const third = ultraDense ? null : (runnersUp.find(k => k.rank === 3) ?? null);
+  const kingAvatarSize   = ultraDense ? 96 : veryDense ? 112 : dense ? 136 : 160;
+  const coKingAvatarSize = ultraDense ? 64 : veryDense ? 76 : dense ? 88 : 104;
+  const runnerAvatarSize = ultraDense ? 44 : veryDense ? 52 : 60;
+  const kingNameClass    = ultraDense ? 'text-2xl' : veryDense ? 'text-3xl' : dense ? 'text-[2.25rem]' : 'text-4xl sm:text-5xl';
+  const coKingNameClass  = ultraDense ? 'text-base' : veryDense ? 'text-lg' : dense ? 'text-xl' : 'text-2xl';
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6">
       <SectionTitle>Le Ballon d'Or {year}</SectionTitle>
@@ -1792,18 +1858,17 @@ function DayStatSlide<R extends DayStatEntry>({
   tailOf: (r: R) => string;
   runnerFormat: (r: R) => string;
 }) {
-  const { dense, veryDense } = useBilanCardSize();
+  const { dense, veryDense, ultraDense } = useBilanCardSize();
   const winners = useMemo(
     () => entries.filter(e => e.rank === 1).slice(0, DAY_STAT_WINNER_CAP),
     [entries],
   );
   const runnersAll = useMemo(() => entries.filter(e => e.rank > 1), [entries]);
-  // veryDense drops the lowest runner — we'd rather lose rank-4 than clip
-  // it under the "toopil.app" footer. dense keeps all 3.
-  const runners = useMemo(
-    () => runnersAll.slice(0, veryDense ? 2 : 3),
-    [runnersAll, veryDense],
-  );
+  // Each density step drops one more runner — we'd rather lose rank-4 then
+  // rank-3 than clip them under the "toopil.app" footer. The step is
+  // decided by the measure-and-step loop in PlayerFrame.
+  const runnerCap = ultraDense ? 1 : veryDense ? 2 : 3;
+  const runners = useMemo(() => runnersAll.slice(0, runnerCap), [runnersAll, runnerCap]);
   const heroValue = winners.length > 0 ? numericValueOf(winners[0]) : 0;
 
   // Timing — kept low so the whole sequence resolves in < 2 s.
@@ -1819,16 +1884,16 @@ function DayStatSlide<R extends DayStatEntry>({
   // Density-driven sizing. Each knob bumps down a notch on dense, further on
   // veryDense. Kept here so the whole slide shrinks consistently (not just
   // the avatar) when the card is short.
-  const avatarSize    = veryDense ? 72 : dense ? 84 : 96;
-  const coAvatarSize  = veryDense ? 52 : dense ? 58 : 64;
-  const numberClass   = veryDense ? 'text-[48px]' : dense ? 'text-[56px]' : 'text-[64px]';
-  const unitClass     = veryDense ? 'text-[16px]' : dense ? 'text-[18px]' : 'text-[20px]';
-  const nameClass     = veryDense ? 'text-[20px]' : dense ? 'text-[23px]' : 'text-[26px]';
-  const heroTopGap    = veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
-  const nameGap       = veryDense ? 'mt-1' : 'mt-3';
-  const contextGap    = veryDense ? 'mt-1.5' : 'mt-3';
-  const runnersGap    = veryDense ? 'mt-3' : dense ? 'mt-4' : 'mt-6';
-  const runnerHeight  = veryDense ? 'h-[44px]' : dense ? 'h-[48px]' : 'h-[52px]';
+  const avatarSize    = ultraDense ? 60 : veryDense ? 72 : dense ? 84 : 96;
+  const coAvatarSize  = ultraDense ? 44 : veryDense ? 52 : dense ? 58 : 64;
+  const numberClass   = ultraDense ? 'text-[40px]' : veryDense ? 'text-[48px]' : dense ? 'text-[56px]' : 'text-[64px]';
+  const unitClass     = ultraDense ? 'text-[14px]' : veryDense ? 'text-[16px]' : dense ? 'text-[18px]' : 'text-[20px]';
+  const nameClass     = ultraDense ? 'text-[18px]' : veryDense ? 'text-[20px]' : dense ? 'text-[23px]' : 'text-[26px]';
+  const heroTopGap    = ultraDense ? 'mt-1' : veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
+  const nameGap       = ultraDense ? 'mt-1' : veryDense ? 'mt-1' : 'mt-3';
+  const contextGap    = ultraDense ? 'mt-1' : veryDense ? 'mt-1.5' : 'mt-3';
+  const runnersGap    = ultraDense ? 'mt-2' : veryDense ? 'mt-3' : dense ? 'mt-4' : 'mt-6';
+  const runnerHeight  = ultraDense ? 'h-[40px]' : veryDense ? 'h-[44px]' : dense ? 'h-[48px]' : 'h-[52px]';
 
   const renderContext = (e: R) => (
     // One line that wraps naturally (date · logo · comp · tail). On a wide
@@ -1958,32 +2023,34 @@ function ScoreRankingSlide({
   heroAccent: 'green' | 'gold';
   runnerSuffix: (count: number) => string;
 }) {
-  const { dense, veryDense } = useBilanCardSize();
+  const { dense, veryDense, ultraDense } = useBilanCardSize();
   const heroColor = heroAccent === 'gold' ? 'text-[#F5C542]' : 'text-[#34d399]';
   // Split on rank===1 so a tied top score shows every label in the hero
   // (same rule as DayStatSlide) instead of a lone winner above a "1 <label>"
   // row that looks like a second winner.
   const winners = useMemo(() => entries.filter(e => e.rank === 1).slice(0, 3), [entries]);
   const runnersAll = useMemo(() => entries.filter(e => e.rank > 1), [entries]);
-  const runners = useMemo(
-    () => runnersAll.slice(0, veryDense ? 2 : 3),
-    [runnersAll, veryDense],
-  );
+  const runnerCap = ultraDense ? 1 : veryDense ? 2 : 3;
+  const runners = useMemo(() => runnersAll.slice(0, runnerCap), [runnersAll, runnerCap]);
   const RUNNERS_BASE_MS = 1300;
   const RUNNERS_STEP_MS = 180;
-  const heroClass = veryDense
-    ? 'text-[56px]'
-    : dense
-      ? 'text-[64px] sm:text-[72px]'
-      : 'text-[72px] sm:text-[88px]';
-  const coHeroClass = veryDense
-    ? 'text-[40px]'
-    : dense
-      ? 'text-[48px]'
-      : 'text-[56px]';
-  const runnerHeight = veryDense ? 'h-[44px]' : dense ? 'h-[48px]' : 'h-[52px]';
-  const runnersGap = veryDense ? 'mt-3' : dense ? 'mt-4' : 'mt-6';
-  const heroGap = veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
+  const heroClass = ultraDense
+    ? 'text-[48px]'
+    : veryDense
+      ? 'text-[56px]'
+      : dense
+        ? 'text-[64px] sm:text-[72px]'
+        : 'text-[72px] sm:text-[88px]';
+  const coHeroClass = ultraDense
+    ? 'text-[32px]'
+    : veryDense
+      ? 'text-[40px]'
+      : dense
+        ? 'text-[48px]'
+        : 'text-[56px]';
+  const runnerHeight = ultraDense ? 'h-[40px]' : veryDense ? 'h-[44px]' : dense ? 'h-[48px]' : 'h-[52px]';
+  const runnersGap = ultraDense ? 'mt-2' : veryDense ? 'mt-3' : dense ? 'mt-4' : 'mt-6';
+  const heroGap = ultraDense ? 'mt-1' : veryDense ? 'mt-2' : dense ? 'mt-3' : 'mt-4';
   return (
     <ChapterContent>
       <SlideHeader title={title} subtitle={subtitle} accent={heroAccent} />
@@ -2043,16 +2110,16 @@ function Stat({ n, label, gold, delayMs = 0 }: { n: number; label: string; gold?
   );
 }
 
-function SmallStat({ n, label, gold, delayMs = 0 }: { n: number | string; label: string; gold?: boolean; delayMs?: number }) {
+function SmallStat({ n, label, gold, delayMs = 0, padY = 'py-3', numCls = 'text-2xl sm:text-3xl' }: { n: number | string; label: string; gold?: boolean; delayMs?: number; padY?: string; numCls?: string }) {
   return (
     <div
-      className="rounded-xl bg-white/5 border border-white/10 py-3"
+      className={`rounded-xl bg-white/5 border border-white/10 ${padY}`}
       style={{ animation: entrance(POP_IN, `${delayMs / 1000}s`) }}
     >
-      <div className={`font-black text-2xl sm:text-3xl leading-none ${gold ? 'text-[#F5C542]' : 'text-[#34d399]'}`}>
+      <div className={`font-black ${numCls} leading-none ${gold ? 'text-[#F5C542]' : 'text-[#34d399]'}`}>
         {typeof n === 'number' ? <CountInt to={n} dur={1.0} delayMs={delayMs + 100} /> : n}
       </div>
-      <div className="mt-1 text-[12px] uppercase tracking-wider text-white/75 font-semibold">{label}</div>
+      <div className="mt-1 text-[11px] uppercase tracking-wider text-white/75 font-semibold">{label}</div>
     </div>
   );
 }

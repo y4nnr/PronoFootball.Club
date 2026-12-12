@@ -167,11 +167,6 @@ export interface AwardNominee extends PersonRef {
    *  so the UI can render the actual game the bet was on (and the final
    *  score) under the winner. Undefined on every other award. */
   match?: AwardMatchContext;
-  /** Award-specific competition list, rendered as [logo] shortName lines on
-   *  the winner hero only. Currently populated for the position awards
-   *  ('dauphin' and 'podium' = 2nd and 3rd places on the year), where a
-   *  flat concatenated string wrapped messily on narrow screens. */
-  competitionList?: CompetitionRef[];
 }
 
 export interface AwardMatchContext {
@@ -305,9 +300,8 @@ function compRef(c: BilanInputCompetition): CompetitionRef {
 
 /** Standings for one competition — same tie-break chain as
  *  `lib/classement.ts.computeStandingsAtDate`, so the podium shown here
- *  matches "Historique des Compétitions" and awards that count podium
- *  positions (Éternel Dauphin, Abonné au podium) read from the exact same
- *  numbers. Ties share position (1, 1, 3, …). Chain:
+ *  matches "Historique des Compétitions". Ties share position
+ *  (1, 1, 3, …). Chain:
  *    totalPoints desc → exactScores desc → shooters asc →
  *    (completed only) totalScoreDifference asc.
  *  `totalScoreDifference` = sum over the user's bets of
@@ -1098,43 +1092,7 @@ function computeAwards(ctx: AwardsCtx): Award[] {
   const roi = topNWithTiesSimple(roiPool, p => p.n, 'desc', 4)
     .map(p => asNom(p.userId, `${p.n} toopils`, p.n, p.rank));
 
-  // --- 12. Abonné au podium — 3rd places on COMPLETED comps --------------
-  // --- 13. Éternel Dauphin — 2nd places on COMPLETED comps ---------------
-  // Counted off podium entries (ties share position → multiple people can be
-  // 3rd). The in-progress podium is excluded on purpose: a current standing
-  // isn't a final place, so a user sitting 2nd in an unfinished competition
-  // doesn't earn "Éternel Dauphin" credit for it yet.
-  const buildPositionAward = (targetPos: number) => {
-    const hits = new Map<string, CompetitionRef[]>();
-    for (const pod of podiums) {
-      for (const e of pod.entries) {
-        if (e.position !== targetPos) continue;
-        const list = hits.get(e.userId) ?? [];
-        list.push(pod.competition);
-        hits.set(e.userId, list);
-      }
-    }
-    const pool = Array.from(hits.entries()).map(([uid, list]) => ({ userId: uid, n: list.length, list }));
-    const ordinal = targetPos === 2 ? '2ᵉ' : '3ᵉ';
-    return topNWithTiesSimple(pool, p => p.n, 'desc', 4).map(p => {
-      const fois = `${p.n} fois`;
-      // `value` drives the pre-reveal grid and the shared count-up — keep it
-      // short so it fits in the grid cell without wrapping over the name.
-      // `valueLong` is what the winner hero shows (with the ordinal).
-      const nom = asNom(p.userId, fois, p.n, p.rank);
-      nom.valueLong = `${fois} ${ordinal}`;
-      nom.competitionList = p.list;
-      return nom;
-    });
-  };
-  const podium3 = buildPositionAward(3);
-  const dauphin = buildPositionAward(2);
-  // Preserve ties at rank 1 as co-winners (default stays 1 when there's no
-  // tie). AwardSlide uses award.winners to decide how many hero cells to
-  // render.
-  const rank1Count = (nominees: AwardNominee[]) => nominees.filter(n => n.rank === 1).length || 1;
-
-  // Build the 13 awards in the order the brief lists.
+  // Build the awards list in the order the brief lists.
   const awards: Award[] = [
     { id: 'roi-toopil', emoji: '🎯', title: 'Le Roi du Toopil',
       description: `Le plus de toopils en ${year}`,
@@ -1169,12 +1127,6 @@ function computeAwards(ctx: AwardsCtx): Award[] {
     { id: 'fidele', emoji: '🫡', title: 'Le Fidèle',
       description: 'Le moins de matchs oubliés',
       winners: 1, nominees: fidele },
-    { id: 'dauphin', emoji: '🥈', title: "L'Éternel Dauphin",
-      description: 'Deuxièmes places sur l\'année',
-      winners: rank1Count(dauphin), nominees: dauphin },
-    { id: 'podium', emoji: '🥉', title: "L'Abonné au podium",
-      description: 'Troisièmes places sur l\'année',
-      winners: rank1Count(podium3), nominees: podium3 },
   ];
   return awards;
 }
