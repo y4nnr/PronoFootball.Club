@@ -46,6 +46,12 @@ export default function Navbar() {
   const [isClient, setIsClient] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  // Small-bar mode: phone in landscape (phoneLand raw query) OR the
+  // 768–819 "dead zone" between md: (768) and tablet: (820) where the
+  // nav bar stays at h-16 (64 px) but the avatar bumps up to md:w-28
+  // (112 px) — the mismatch overflowed the bar's bottom border and
+  // clipped past the viewport's right edge.
+  const [isSmallBar, setIsSmallBar] = useState(false);
   const [windowWidth, setWindowWidth] = useState<number | null>(() => {
     if (typeof window !== 'undefined') {
       return window.innerWidth;
@@ -140,6 +146,19 @@ export default function Navbar() {
     // Check if mobile on mount and resize, and calculate profile scale to match logo
     const checkMobileAndScale = () => {
       setIsMobile(window.innerWidth < 768);
+      // Phone-landscape + deadzone short-bar mode: image is forced to
+      // 44 px by Tailwind (phoneLand:w-11 deadzone:w-11 on the <img>),
+      // so scale(1) leaves it at native size and the avatar sits
+      // inside the 64 px bar instead of overflowing its bottom border.
+      const smallBar =
+        window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches ||
+        (window.innerWidth >= 768 && window.innerWidth < 820);
+      setIsSmallBar(smallBar);
+      if (smallBar) {
+        setProfileScale(1);
+        setProfileExpandedScale(1);
+        return;
+      }
       // Calculate scale to match logo size based on screen width
       // When NOT scrolled: use larger scale (for overlap effect)
       // When scrolled (minimized): scale DOWN but to a size bigger than before
@@ -381,11 +400,19 @@ export default function Navbar() {
       <nav className="fixed top-0 left-0 w-full bg-gray-800 dark:bg-[rgb(20,20,20)] backdrop-blur-lg shadow-2xl border-b-2 tablet:border-b-3 xl:border-b-4 dark:xl:border-b-2 border-white dark:border-accent-dark-500 z-40" style={{ boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 4px 6px -2px rgba(0, 0, 0, 0.3)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Navbar height: consistent until 820px (tablet:), then increase */}
-          <div className={`flex items-center h-16 tablet:h-20 xl:h-24 py-1 tablet:py-2 ${
-            // Mobile: justify-between (logo left, profile right)
-            // Desktop: 3-column layout (logo left, menu center, profile right)
-            isMobile ? 'justify-between' : ''
-          }`}>
+          {/* Always justify-between so logo stays left and avatar stays
+              right at every width. Below tablet: (820) the center column
+              is `display: none` and the avatar needs justify-between to
+              land on the right edge; above tablet: the center column
+              takes all free space via flex-1, so justify-between is a
+              no-op. The old `isMobile ? 'justify-between' : ''` dropped
+              justify-between whenever width >= 768, which left a 52-px
+              dead zone (768–819) where the center was hidden AND
+              justify-between was off — so the avatar sat flush next to
+              the logo. That dead zone is reachable on Android Chrome
+              landscape whenever pinch-zoom or display scaling pulls the
+              effective CSS width under 820. */}
+          <div className="flex items-center justify-between h-16 tablet:h-20 xl:h-24 py-1 tablet:py-2">
             {/* Left: Site Name with Logo */}
             <div className="flex items-center flex-shrink-0">
               <Link
@@ -456,9 +483,13 @@ export default function Navbar() {
             {/* When scrolled (minimized), matches logo size and vertical position for symmetry */}
             {/* Reserve space for profile picture to prevent menu shift on load */}
             <div
-              className={`relative h-16 tablet:h-20 xl:h-24 flex items-center overflow-visible flex-shrink-0 ${
+              className={`relative h-16 tablet:h-20 xl:h-24 flex items-center overflow-visible flex-shrink-0 phoneLand:justify-end phoneLand:pr-4 deadzone:justify-end deadzone:pr-4 ${
                 isClient && (profilePictureUrl || session?.user) ? '' : 'invisible'
               } w-20 tablet:w-28 lg:w-[140px]`}
+              // Small-bar mode (phoneLand + deadzone) uses `justify-end
+              // pr-4` to pull the (now natively 44 px) avatar to the
+              // right edge with a 16 px inset, so it stays inside the
+              // short h-16 bar and doesn't touch the viewport edge.
               style={{
                 // Reserve space even when not loaded to prevent layout shift
                 minWidth: '80px' // Minimum width on mobile
@@ -490,7 +521,7 @@ export default function Navbar() {
                     <img
                       src={profilePictureUrl}
                       alt={session?.user?.name || 'User'}
-                      className="rounded-full border-2 tablet:border-3 xl:border-4 border-white object-cover shadow-2xl w-20 h-20 md:w-28 md:h-28 lg:w-[140px] lg:h-[140px]"
+                      className="rounded-full border-2 tablet:border-3 xl:border-4 border-white object-cover shadow-2xl w-20 h-20 md:w-28 md:h-28 lg:w-[140px] lg:h-[140px] phoneLand:!w-11 phoneLand:!h-11 phoneLand:!border-2 deadzone:!w-11 deadzone:!h-11 deadzone:!border-2"
                       loading="eager"
                       style={{
                         // Ensure the image respects the className sizes and can be scaled

@@ -11,6 +11,12 @@ module.exports = {
       screens: {
         'tablet': '820px', // Custom breakpoint for tablet/desktop transition
         'phoneLand': { 'raw': '(orientation: landscape) and (max-height: 500px)' }, // phone in landscape (height-based, catches wide modern phones)
+        // The 52-px dead zone between md: (768) and tablet: (820): a
+        // phone zoomed out, or a 7–8" tablet in portrait, lands here
+        // where the nav bar is still the shorter h-16 (64 px) but the
+        // avatar has already bumped up to md:w-28 (112 px). The navbar
+        // uses this screen to fit the avatar inside the short bar.
+        'deadzone': { 'raw': '(min-width: 768px) and (max-width: 819px)' },
       },
       colors: {
         primary: {
