@@ -252,42 +252,115 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
     return () => ro.disconnect();
   }, []);
 
-  // Measure-and-step density. Every slide starts at level 0; after layout
-  // we scan the slide wrapper for any descendant whose bottom reaches past
-  // the card's visible bottom and bump the level until it fits (max 3).
-  // Fixed thresholds kept missing real devices — a 412×700 card still
-  // overflowed Prono le plus fou — so correctness comes from measurement
-  // here, not from a lookup. The loop is capped so a slide that genuinely
-  // can't fit even at ultraDense just renders at ultraDense.
+  // Measure-and-step density. Every state transition (slide navigation,
+  // award reveal, award hero reveal) resets the level to 0; the cascade
+  // then probes LAYOUT (offsetTop + offsetHeight), not transformed
+  // bounding rects, so popIn's scale(0.75) and fadeInUp's translateY(16)
+  // can no longer inflate the first measurement and push the slide all
+  // the way to ultraDense when it would have fit at level 0 or 1. One
+  // step-DOWN is permitted per state when the content sits well above
+  // the limit (>120 px headroom) at level > 0 — that way an early
+  // bump that was over-eager can be reversed without oscillation.
   const [densityLevel, setDensityLevel] = useState<0 | 1 | 2 | 3>(0);
   const slideWrapperRef = useRef<HTMLDivElement>(null);
+  // Phase of the probe loop. 'climbing' bumps on overflow; once a fit is
+  // found the phase flips to 'descending', which steps back down on any
+  // headroom > HEADROOM; a bump while descending latches 'done' to
+  // prevent oscillation.
+  const phaseRef = useRef<'climbing' | 'descending' | 'done'>('climbing');
+  const STEP_DOWN_HEADROOM = 32;
   const bumpDensity = useCallback(() => {
     setDensityLevel(lv => (lv < 3 ? ((lv + 1) as 0 | 1 | 2 | 3) : lv));
+  }, []);
+  const stepDownDensity = useCallback(() => {
+    setDensityLevel(lv => (lv > 0 ? ((lv - 1) as 0 | 1 | 2 | 3) : lv));
   }, []);
   useLayoutEffect(() => {
     const outer = slideWrapperRef.current;
     if (!outer) return;
-    const check = () => {
+    // Layout-based bottom: offsetTop walked up to the slide wrapper,
+    // plus offsetHeight. getBoundingClientRect includes transforms; that
+    // was the bug — popIn's scale(0.75) shrank the first measurement
+    // and fadeInUp's translateY(16) shifted it, so the cascade raced
+    // ahead on partial animations.
+    const layoutBottom = (el: HTMLElement): number => {
+      let top = 0;
+      let node: HTMLElement | null = el;
+      while (node && node !== outer) {
+        top += node.offsetTop;
+        const parent = node.offsetParent;
+        if (!(parent instanceof HTMLElement)) break;
+        node = parent;
+      }
+      return top + el.offsetHeight;
+    };
+    // The CTA pill ("Touchez pour révéler le gagnant") is absolute-
+    // positioned at the bottom of the card and overlays the slide. On
+    // award slides in nominees state it sits on top of the lowest grid
+    // row, so the visible content floor is the pill's top edge, not the
+    // card's bottom. Find it in the card's subtree and read its top in
+    // the same coordinate system as the slide wrapper's content.
+    const card = outer.parentElement;
+    const pillTopFromWrapper = (): number | null => {
+      if (!card) return null;
+      const pill = card.querySelector('[data-reveal-pill="1"]');
+      if (!(pill instanceof HTMLElement)) return null;
+      const pillRect = pill.getBoundingClientRect();
       const outerRect = outer.getBoundingClientRect();
-      // Slide wrapper has paddingBottom:16, so the visible floor for content
-      // sits 16 px above the card's bottom edge.
-      const limit = outerRect.bottom - 16;
+      // 2 px safety margin: layoutBottom uses offsetTop/offsetHeight which
+      // round to integers, while the pill rect is sub-pixel. On a 360×640
+      // card the grid landed 1.4 px below the pill top but the integer-
+      // rounded descendant walk read as flush with it, so the cascade
+      // never bumped. Shaving the floor by 2 px forces a bump that the
+      // rounded measurement would otherwise miss.
+      return pillRect.top - outerRect.top - 2;
+    };
+    const check = () => {
+      const limit = (() => {
+        const pill = pillTopFromWrapper();
+        if (pill !== null) return pill;
+        return outer.clientHeight - 16;
+      })();
       let maxBottom = 0;
       outer.querySelectorAll<HTMLElement>('*').forEach(child => {
-        const r = child.getBoundingClientRect();
-        if (r.height === 0 || r.width === 0) return;
-        if (r.bottom > maxBottom) maxBottom = r.bottom;
+        if (child.offsetWidth === 0 || child.offsetHeight === 0) return;
+        // Only count leaf elements: a flex-1 wrapper's own bottom sits at
+        // the card's bottom even when its children (the actual grid)
+        // stop far above it, which otherwise reads as 50-px overflow on
+        // an award nominees slide whose grid fits fine.
+        if (child.childElementCount > 0) return;
+        const b = layoutBottom(child);
+        if (b > maxBottom) maxBottom = b;
       });
-      if (maxBottom > limit + 1) bumpDensity();
+      const overflow = maxBottom - limit;
+      if (overflow > 1) {
+        // Any bump after we've stepped down this state latches so we
+        // don't oscillate; bumps are otherwise always allowed, because
+        // content coming on screen after mount (the award reveal pill
+        // appears at 2 s) can shrink the effective floor mid-cascade.
+        if (phaseRef.current === 'descending') phaseRef.current = 'done';
+        bumpDensity();
+        return;
+      }
+      // Fits. Step DOWN once if we're at level > 0 with real headroom
+      // (> HEADROOM px). Each successful step-down leaves phase as
+      // 'descending' so the next tick can try again; if descending
+      // triggers a bump, we latch 'done'.
+      if (phaseRef.current === 'done') return;
+      if (densityLevel > 0 && -overflow > STEP_DOWN_HEADROOM) {
+        phaseRef.current = 'descending';
+        stepDownDensity();
+      }
+      // else: leave phase as 'climbing' so later checks (CTA pill
+      // appearing at 2 s, award hero mounting at 2.5 s) can still bump
+      // if the layout changes under us.
     };
     check();
-    // Entrance animations use popIn (scale 0.75 → 1) and fadeInUp — scale
-    // shrinks the measured bounding box while the keyframe runs, so a fresh
-    // getBoundingClientRect at mount under-reports final size. Re-measure
-    // on a spread of settle intervals so the cascade reaches its final
-    // level well before a typical 3 s screenshot settle: short intervals
-    // catch the popIn end (~700 ms), later ones the fadeInUp from an award
-    // reveal hero that mounts at ~2.5 s.
+    // Re-measure on a spread of settle intervals. The old reason for
+    // this (post-animation re-checks) is less critical now — layoutBottom
+    // ignores transforms — but ResizeObserver still doesn't fire for
+    // in-slide re-renders of the award hero, so these timers stay the
+    // safety net that re-probes once content has swapped in.
     const timers = [250, 600, 1200, 2000, 3200].map(ms => window.setTimeout(check, ms));
     const ro = new ResizeObserver(check);
     ro.observe(outer);
@@ -302,7 +375,7 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
     // navigation — otherwise an A→B where B's natural density happens to
     // match A's keeps the old slide's cached ResizeObserver and never
     // probes B's layout.
-  }, [index, densityLevel, bumpDensity, awardRevealed, awardAnimDone]);
+  }, [index, densityLevel, bumpDensity, stepDownDensity, awardRevealed, awardAnimDone]);
 
   const cardSize = useMemo<BilanCardSize>(() => {
     // Slide wrapper padding: 72 px top + 16 px bottom (PlayerFrame below).
@@ -327,11 +400,17 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
     setAwardRevealed(false);
     setAwardAnimDone(false);
   }, [index]);
-  // Reset measured density every time the slide changes; the measure-and-
-  // step loop then feeds its way up to a fit for the new content.
+  // Reset measured density on every state transition that changes the
+  // slide's content: slide navigation, award reveal (grid → ceremony),
+  // and award hero reveal (ceremony → hero). The phase latch clears at
+  // the same time so the cascade is free to probe the new layout from
+  // scratch — climbing up on overflow, then descending as long as
+  // headroom exists — instead of carrying the previous state's level
+  // over an award hero that could have fit at a looser one.
   useLayoutEffect(() => {
     setDensityLevel(0);
-  }, [index]);
+    phaseRef.current = 'climbing';
+  }, [index, awardRevealed, awardAnimDone]);
 
   // Reveal-pill timer — only runs on award slides before the user has tapped
   // to reveal, so there's no work to do elsewhere.
@@ -477,9 +556,13 @@ function PlayerFrame({ year, data, me, onClose }: { year: number; data: BilanOut
 
           {/* Reveal prompt on award slides until the winner is revealed —
               the only persistent hint now (the generic "continuer" hint was
-              dropped: the progress bars at the top signal the tap already). */}
+              dropped: the progress bars at the top signal the tap already).
+              data-reveal-pill tags the outer absolute-positioned box so the
+              density cascade can read its top edge and treat it as the
+              visible content floor (otherwise the pill overlays the bottom
+              row of the nominees grid). */}
           {showRevealPill && (
-            <div className="absolute left-0 right-0 bottom-6 z-20 grid place-items-center pointer-events-none">
+            <div data-reveal-pill="1" className="absolute left-0 right-0 bottom-6 z-20 grid place-items-center pointer-events-none">
               <div className="px-5 py-3 rounded-full bg-white text-[#0d0f0e] font-extrabold text-sm animate-pulse shadow-lg">
                 👆 Touchez pour révéler le gagnant
               </div>
@@ -1432,7 +1515,7 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
   // and the hero view so the swap doesn't restart those entrance animations.
   const header = (
     <>
-      <div className={`${heroEmojiClass} mb-2 animate-[popIn_0.5s_both]`}>{award.emoji}</div>
+      <div className={`${heroEmojiClass} ${ultraDense ? 'mb-0.5' : 'mb-2'} animate-[popIn_0.5s_both]`}>{award.emoji}</div>
       <div className={`font-extrabold ${heroTitleClass} animate-[fadeInUp_0.6s_0.1s_both]`}>{award.title}</div>
       <div className={`mt-1 ${TEXT_SECONDARY} ${heroDescClass} animate-[fadeInUp_0.6s_0.3s_both]`}>{award.description}</div>
     </>
@@ -1511,7 +1594,7 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
     <div className={`h-full flex flex-col items-center text-center px-5 ${heroPadTop}`}>
       {header}
       <div className={`${heroGap} flex-1 w-full max-w-sm`}>
-        <div className="grid grid-cols-2 gap-x-3 gap-y-3 pt-2">
+        <div className={`grid grid-cols-2 ${ultraDense ? 'gap-x-2 gap-y-1 pt-0' : 'gap-x-3 gap-y-3 pt-2'}`}>
           {gridNominees.map((n, i) => {
             const isWinner = n.userId === winnerId;
             // Shared-rate count-up: each cell's current value tracks the
@@ -1546,11 +1629,11 @@ function AwardSlide({ award, revealed, animDone, onAnimDone }: {
                 {/* min-h + items-end keeps the row aligned while pulling the
                     name down close to the value (4-6 px gap, was 10+ with the
                     old fixed h-10 centering). */}
-                <div className="mt-1 min-h-[2.4rem] flex items-end justify-center font-extrabold text-sm leading-tight text-center">
+                <div className={`${ultraDense ? 'mt-0.5 min-h-[1.4rem] text-[12px]' : 'mt-1 min-h-[2.4rem] text-sm'} flex items-end justify-center font-extrabold leading-tight text-center`}>
                   {n.userName}
                 </div>
                 <div
-                  className="mt-1 h-5 flex items-center justify-center text-sm font-bold text-[#34d399] transition-opacity duration-200"
+                  className={`mt-0.5 ${ultraDense ? 'h-4 text-[12px]' : 'h-5 text-sm'} flex items-center justify-center font-bold text-[#34d399] transition-opacity duration-200`}
                   style={{ opacity: revealed ? 1 : 0 }}
                 >
                   {revealed ? formatCountSample(current, n.value) : ' '}
